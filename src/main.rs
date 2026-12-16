@@ -1,0 +1,817 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod capture;
+mod dng;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod plustek;
+#[cfg(windows)]
+mod wia;
+
+#[cfg(any(test, windows))]
+fn is_8300(pnp: &str, name: &str, desc: &str) -> bool {
+    let pnp = pnp.to_ascii_lowercase();
+    if pnp.contains("vid_") {
+        return pnp.contains("vid_07b3&pid_181f");
+    }
+    [name, desc].iter().any(|s| {
+        let id = s.to_ascii_lowercase().replace(' ', "");
+        id == "filmscanner(a2k)" || id.contains("opticfilm8300i")
+    })
+}
+
+#[cfg(any(test, windows))]
+fn common_resolutions(xs: &[u32], ys: &[u32]) -> Vec<u32> {
+    let ys: std::collections::BTreeSet<_> = ys.iter().copied().collect();
+    let mut dpis: Vec<_> = xs
+        .iter()
+        .copied()
+        .filter(|v| (100..=7200).contains(v) && ys.contains(v))
+        .collect();
+    dpis.sort_unstable();
+    dpis.dedup();
+    if dpis.len() > 25 {
+        let standard = [150, 300, 600, 900, 1200, 1800, 2400, 3600, 7200];
+        let endpoints = [dpis[0], dpis[dpis.len() - 1]];
+        dpis.retain(|v| standard.contains(v) || endpoints.contains(v));
+    }
+    dpis
+}
+
+use anyhow::{Context, Result};
+use capture::{Capabilities, Format, Job, Progress, ResultFrame};
+use eframe::egui::{self, Color32, RichText, Ui, vec2};
+use rawmakase_scanner::{Library, Negative, Receipt};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::Ordering, mpsc};
+use std::time::Duration;
+
+const ACCENT: Color32 = Color32::from_rgb(255, 180, 103);
+const MUTED: Color32 = Color32::from_rgb(168, 175, 184);
+
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    folder: PathBuf,
+    editor: PathBuf,
+    auto_open: bool,
+    #[serde(default)]
+    add_to_library: bool,
+    #[serde(default)]
+    auto_negative: bool,
+    dpi: u32,
+    bits: u32,
+    format: Format,
+    #[serde(default)]
+    compress_tiff: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let home = directories::UserDirs::new();
+        let pictures = home
+            .as_ref()
+            .map(|d| d.picture_dir().unwrap_or(d.home_dir()).to_owned())
+            .unwrap_or_else(|| PathBuf::from("Pictures"));
+        let editor = ["LOCALAPPDATA", "ProgramFiles"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .flat_map(|base| [PathBuf::from(&base).join("Programs"), PathBuf::from(base)])
+            .map(|base| base.join("RAWmakase/rawmakase.exe"))
+            .find(|path| path.is_file())
+            .unwrap_or_default();
+        Self {
+            folder: pictures.join("Film scans"),
+            editor,
+            auto_open: true,
+            add_to_library: false,
+            auto_negative: false,
+            dpi: 3600,
+            bits: 48,
+            format: Format::Tiff,
+            compress_tiff: false,
+        }
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    Some(
+        directories::ProjectDirs::from("", "", "RAWmakase Scanner")?
+            .config_dir()
+            .join("settings.json"),
+    )
+}
+
+fn open_editor(exe: &Path, path: &Path) -> Result<()> {
+    anyhow::ensure!(exe.is_file(), "Choose the RAWmakase executable.");
+    std::process::Command::new(exe)
+        .arg(path)
+        .spawn()
+        .context("Cannot start RAWmakase")?;
+    Ok(())
+}
+
+enum Event {
+    Found(Capabilities),
+    Scanned(ResultFrame, Option<Result<Library>>),
+    Added(String),
+}
+
+struct Work {
+    rx: mpsc::Receiver<Result<Event>>,
+    progress: Arc<Progress>,
+    label: String,
+}
+
+struct App {
+    settings: Settings,
+    demo: bool,
+    device: Option<Capabilities>,
+    work: Option<Work>,
+    status: String,
+    error: bool,
+    texture: Option<egui::TextureHandle>,
+    caption: String,
+    last: Option<(PathBuf, Negative)>,
+    importing: bool,
+}
+
+impl App {
+    fn new(settings: Settings, demo: bool) -> Self {
+        Self {
+            settings,
+            demo,
+            device: None,
+            work: None,
+            status: String::new(),
+            error: false,
+            texture: None,
+            caption: String::new(),
+            last: None,
+            importing: false,
+        }
+    }
+
+    fn start(
+        &mut self,
+        label: String,
+        action: impl FnOnce(Arc<Progress>) -> Result<Event> + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        let worker_progress = progress.clone();
+        self.error = false;
+        match std::thread::Builder::new()
+            .name("scanner".into())
+            .spawn(move || {
+                let _ = tx.send(action(worker_progress));
+            }) {
+            Ok(_) => {
+                self.work = Some(Work {
+                    rx,
+                    progress,
+                    label,
+                })
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    fn detect(&mut self) {
+        self.device = None;
+        self.texture = None;
+        self.last = None;
+        let demo = self.demo;
+        self.start("Checking scanner".into(), move |_| {
+            Ok(Event::Found(capture::probe(demo)?))
+        });
+    }
+
+    fn scan(&mut self, preview: bool) {
+        let Some(device) = &self.device else { return };
+        let s = &self.settings;
+        let job = Job {
+            dpi: if preview { device.preview_dpi() } else { s.dpi },
+            bits: if preview && s.bits != 16 && device.depths.contains(&24) {
+                24
+            } else {
+                s.bits
+            },
+            backend: device.backend,
+            compress_tiff: s.compress_tiff,
+            output: (!preview).then(|| (s.folder.clone(), s.format)),
+        };
+        let link = !preview && s.add_to_library;
+        let verb = if preview {
+            "Previewing"
+        } else if s.format.infrared() {
+            "Scanning IR + RGB · Keep the holder still"
+        } else {
+            "Scanning"
+        };
+        self.start(format!("{verb} at {} dpi", job.dpi), move |progress| {
+            // Bind the catalog before the motor starts. Even a failed
+            // connection must not cost the user the scan.
+            let library = link.then(Library::connected);
+            Ok(Event::Scanned(capture::run(&job, progress)?, library))
+        });
+    }
+
+    fn add_last(&mut self, library: Result<Library>) {
+        let Some((path, film)) = self.last.clone() else {
+            return;
+        };
+        let show = self.settings.auto_open;
+        let negative = self.settings.auto_negative.then_some(film);
+        self.start("Adding scan to RAWmakase…".into(), move |_| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let saved = || format!("Saved {name}. Library import failed");
+            let library = library.with_context(saved)?;
+            let receipt = library.add(&path, show, negative).with_context(saved)?;
+            let action = match receipt {
+                Receipt::Added(_) => {
+                    return Ok(Event::Added(format!(
+                        "{name} in RAWmakase · {}",
+                        library.catalog
+                    )));
+                }
+                Receipt::Negative {
+                    converting: None, ..
+                } => "Imported only · Update RAWmakase for auto inversion",
+                Receipt::Negative {
+                    converting: Some(0),
+                    ..
+                } => "In library · No new conversion started",
+                Receipt::Negative { .. } => "In library · Negative conversion requested",
+            };
+            Ok(Event::Added(format!("{name} · {action}")))
+        });
+        self.importing = self.work.is_some();
+    }
+
+    fn fail(&mut self, message: String) {
+        self.status = message;
+        self.error = true;
+    }
+
+    fn open_last(&mut self) {
+        if let Some((path, _)) = self.last.as_ref() {
+            match open_editor(&self.settings.editor, path) {
+                Ok(()) => {
+                    self.error = false;
+                    self.status = format!(
+                        "Sent {} to RAWmakase",
+                        path.file_name().unwrap().to_string_lossy()
+                    )
+                }
+                Err(e) => self.fail(format!("Saved {}. {e:#}", path.display())),
+            }
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(work) = &self.work else { return };
+        let result = match work.rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            Err(_) => Err(anyhow::anyhow!("The scanner worker stopped unexpectedly.")),
+        };
+        self.work = None;
+        self.importing = false;
+        match result {
+            Err(e) => self.fail(format!("{e:#}")),
+            Ok(Event::Added(status)) => self.status = status,
+            Ok(Event::Found(device)) => {
+                let s = &mut self.settings;
+                if !device.resolutions.contains(&s.dpi) {
+                    s.dpi = *device
+                        .resolutions
+                        .iter()
+                        .min_by_key(|v| v.abs_diff(3600))
+                        .unwrap();
+                }
+                if !device.depths.contains(&s.bits) {
+                    s.bits = device.depths[0];
+                }
+                if !device.supports(s.format, s.bits) {
+                    s.format = Format::Tiff;
+                }
+                self.status = if self.demo {
+                    "Demo uses a test image. No USB access.".into()
+                } else if !device.depths.contains(&48) {
+                    "Ready · WIA offers 24-bit RGB only.".into()
+                } else {
+                    "Ready · Insert a frame and select Preview.".into()
+                };
+                self.device = Some(device);
+            }
+            Ok(Event::Scanned(frame, library)) => {
+                let (w, h) = frame.size;
+                let image = egui::ColorImage::from_rgb(
+                    [
+                        frame.preview.width() as usize,
+                        frame.preview.height() as usize,
+                    ],
+                    frame.preview.as_raw(),
+                );
+                self.texture = Some(ctx.load_texture("film", image, egui::TextureOptions::LINEAR));
+                self.caption = format!("{w} × {h} px");
+                if let Some(path) = frame.path {
+                    self.status = format!("Saved {}", path.display());
+                    let film = if self.settings.bits == 16 {
+                        Negative::Bw
+                    } else {
+                        Negative::Color
+                    };
+                    self.last = Some((path, film));
+                    if let Some(library) = library {
+                        self.add_last(library);
+                    } else if self.settings.auto_open {
+                        self.open_last();
+                    }
+                } else {
+                    self.status = "Preview only · No file saved".into();
+                }
+            }
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 8.;
+        ui.spacing_mut().interact_size.y = 30.;
+        ui.add_enabled_ui(self.work.is_none(), |ui| {
+            ui.label(RichText::new("Plustek 8300i").size(21.).strong());
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut self.demo, "Demo").changed() || ui.button("Refresh").clicked() {
+                    self.detect();
+                }
+            });
+            if let Some(device) = &self.device {
+                ui.label(RichText::new(&device.name).color(MUTED));
+            } else {
+                ui.label(RichText::new("Scanner connection").color(MUTED));
+            }
+            ui.add_space(3.);
+            ui.separator();
+            let ready = self.device.is_some();
+            let s = &mut self.settings;
+            ui.add_enabled_ui(ready, |ui| {
+                ui.label("Format");
+                egui::ComboBox::from_id_salt("format")
+                    .width(ui.available_width())
+                    .selected_text(format_label(s.format, s.bits))
+                    .show_ui(ui, |ui| {
+                        if let Some(device) = &self.device {
+                            for format in [Format::TiffIr, Format::Tiff, Format::DngIr, Format::Dng] {
+                                for &bits in &device.depths {
+                                    if !device.supports(format, bits) {
+                                        continue;
+                                    }
+                                    if ui
+                                        .selectable_label(
+                                            (s.format, s.bits) == (format, bits),
+                                            format_label(format, bits),
+                                        )
+                                        .clicked()
+                                    {
+                                        s.bits = bits;
+                                        s.format = format;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                if !s.format.dng() {
+                    ui.checkbox(&mut s.compress_tiff, "Lossless TIFF compression")
+                        .on_hover_text("Deflate compression takes extra time and preserves every sample. Clear for uncompressed TIFF.");
+                } else if s.format.infrared() {
+                    ui.label(RichText::new("IR needs DNG support in RAWmakase.").color(MUTED));
+                }
+                ui.label("Resolution");
+                egui::ComboBox::from_id_salt("resolution")
+                    .width(ui.available_width())
+                    .selected_text(format!("{} dpi", s.dpi))
+                    .show_ui(ui, |ui| {
+                        if let Some(device) = &self.device {
+                            for &dpi in &device.resolutions {
+                                ui.selectable_value(&mut s.dpi, dpi, format!("{dpi} dpi"));
+                            }
+                        }
+                    });
+            });
+            ui.add_space(4.);
+            ui.label("Save to");
+            let folder = s.folder.to_string_lossy();
+            if ui
+                .add_sized(
+                    [ui.available_width(), 32.],
+                    egui::Button::new(folder.as_ref()).truncate(),
+                )
+                .on_hover_text(folder.as_ref())
+                .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_title("Choose scan folder")
+                    .pick_folder()
+            {
+                s.folder = path;
+            }
+            ui.checkbox(&mut s.add_to_library, "Add to RAWmakase library")
+                .on_hover_text("Install the included scanner source in RAWmakase, then enable it for your open catalog.");
+            let action = if s.add_to_library { "Show added scan" } else { "Open scans in RAWmakase" };
+            ui.checkbox(&mut s.auto_open, action);
+            if s.add_to_library {
+                ui.checkbox(&mut s.auto_negative, "Invert negative + Auto Levels")
+                    .on_hover_text("Requires RAWmakase source conversion support. Monochrome scans use B&W, RGB scans use Color. Leave off for slides.");
+                match Library::connected() {
+                    Ok(target) => ui.colored_label(MUTED, format!("Catalog · {}", target.catalog)),
+                    Err(e) => ui.colored_label(ACCENT, e.to_string()),
+                };
+                ui.ctx().request_repaint_after(Duration::from_secs(2));
+            } else {
+                let label = if s.editor.is_file() {
+                    "Change RAWmakase location…"
+                } else {
+                    "Locate RAWmakase…"
+                };
+                if ui
+                    .link(label)
+                    .on_hover_text(s.editor.display().to_string())
+                    .clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("Choose RAWmakase")
+                        .add_filter("RAWmakase", &["exe"])
+                        .pick_file()
+                {
+                    s.editor = path;
+                }
+            }
+            ui.add_space(10.);
+            ui.add_enabled_ui(ready, |ui| {
+                let preview_label = self
+                    .device
+                    .as_ref()
+                    .map(|d| format!("Preview · {} dpi", d.preview_dpi()))
+                    .unwrap_or("Preview".into());
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 36.],
+                        egui::Button::new(preview_label),
+                    )
+                    .clicked()
+                {
+                    self.scan(true);
+                }
+                let text = if self.demo {
+                    "Save demo frame"
+                } else {
+                    "Scan frame"
+                };
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 40.],
+                        egui::Button::new(RichText::new(text).color(Color32::BLACK).strong())
+                            .fill(ACCENT),
+                    )
+                    .clicked()
+                {
+                    self.scan(false);
+                }
+            });
+        });
+        if let Some(work) = &self.work
+            && self.device.is_some()
+            && !self.importing
+        {
+            let stopping = work.progress.cancel.load(Ordering::Relaxed);
+            if ui
+                .add_enabled(
+                    !stopping,
+                    egui::Button::new(if stopping { "Stopping…" } else { "Cancel" }),
+                )
+                .clicked()
+            {
+                work.progress.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui) {
+        egui::Panel::bottom("status")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(14)
+                    .fill(Color32::from_gray(34)),
+            )
+            .show(ui, |ui| {
+                if let Some(work) = &self.work {
+                    let pct = work.progress.percent.load(Ordering::Relaxed);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        if pct == 100 {
+                            ui.label("Saving frame…");
+                        } else if pct > 0 {
+                            ui.label(format!("{} · {pct}%", work.label));
+                        } else {
+                            ui.label(&work.label);
+                        }
+                    });
+                } else {
+                    ui.colored_label(
+                        if self.error {
+                            ACCENT
+                        } else {
+                            Color32::LIGHT_GRAY
+                        },
+                        &self.status,
+                    );
+                }
+            });
+        egui::Panel::right("controls")
+            .resizable(false)
+            .exact_size(286.)
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(20)
+                    .fill(Color32::from_rgb(38, 40, 44)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.controls(ui));
+            });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(20)
+                    .fill(Color32::from_rgb(20, 21, 23)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Frame preview").size(16.).strong());
+                    if self.texture.is_some() {
+                        ui.colored_label(MUTED, &self.caption);
+                    }
+                });
+                let rect = ui.available_rect_before_wrap().shrink2(vec2(0., 36.));
+                if let Some(texture) = &self.texture {
+                    let dims = texture.size_vec2();
+                    let scale = (rect.size() / dims).min_elem();
+                    ui.put(
+                        egui::Rect::from_center_size(rect.center(), dims * scale),
+                        egui::Image::new(texture).fit_to_exact_size(dims * scale),
+                    );
+                } else {
+                    let painter = ui.painter();
+                    let size = (rect.width() / 1.5).min(rect.height()) * 0.85;
+                    let outline =
+                        egui::Rect::from_center_size(rect.center(), vec2(size * 1.5, size));
+                    painter.rect_stroke(
+                        outline,
+                        5.,
+                        (1., Color32::from_gray(66)),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        if self.device.is_some() {
+                            "Select Preview to check framing"
+                        } else {
+                            "No preview yet"
+                        },
+                        egui::FontId::proportional(15.),
+                        MUTED,
+                    );
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    if let Some((last, _)) = &self.last {
+                        let name = last.file_name().unwrap().to_string_lossy();
+                        let label = if self.settings.add_to_library {
+                            format!("Add {name} to library")
+                        } else {
+                            format!("Open {name} in RAWmakase")
+                        };
+                        if ui
+                            .add_enabled(self.work.is_none(), egui::Link::new(label))
+                            .on_hover_text(last.display().to_string())
+                            .clicked()
+                        {
+                            if self.settings.add_to_library {
+                                self.add_last(Library::connected());
+                            } else {
+                                self.open_last();
+                            }
+                        }
+                    } else {
+                        ui.colored_label(
+                            MUTED,
+                            "For negatives, open the Negative panel in RAWmakase Develop.",
+                        );
+                    }
+                });
+            });
+    }
+}
+
+fn format_label(format: Format, bits: u32) -> String {
+    let name = if format.dng() { "DNG" } else { "TIFF" };
+    if format.infrared() {
+        return format!("{name} · 64-bit RGB + IR");
+    }
+    format!(
+        "{name} · {bits}-bit {}",
+        if bits == 16 { "Monochrome" } else { "RGB" }
+    )
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if self.device.is_some()
+            && let Some(work) = &self.work
+            && ui.ctx().input(|i| i.viewport().close_requested())
+        {
+            work.progress.cancel.store(true, Ordering::Relaxed);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        self.draw(ui);
+        if self.work.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if let Some(path) = settings_path()
+            && let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_ok()
+            && let Ok(json) = serde_json::to_vec_pretty(&self.settings)
+        {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let settings = settings_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    let mut app = App::new(settings, std::env::args_os().any(|a| a == "--demo"));
+    app.detect();
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1010., 660.])
+        .with_min_inner_size([765., 560.]);
+    eframe::run_native(
+        "RAWmakase Scanner",
+        eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_filter_and_supported_resolutions() {
+        assert!(is_8300("USB\\VID_07B3&PID_181F\\1", "", ""));
+        assert!(is_8300("", "Film Scanner(A2K)", ""));
+        assert!(is_8300("", "", "Plustek OpticFilm 8300i SE"));
+        assert!(!is_8300("USB\\VID_07B3&PID_1825", "Film Scanner(A2K)", ""));
+        assert!(!is_8300("", "Brother", "Scanner"));
+        assert_eq!(
+            common_resolutions(&[3600, 2400, 600, 0, 600], &[600, 3600, 7200]),
+            vec![600, 3600]
+        );
+    }
+
+    #[test]
+    fn disconnected_worker_clears_busy() {
+        let mut app = App::new(Settings::default(), true);
+        app.work = Some(Work {
+            rx: mpsc::channel().1,
+            progress: Arc::default(),
+            label: String::new(),
+        });
+        app.poll(&egui::Context::default());
+        assert!(app.work.is_none() && app.error);
+    }
+
+    #[test]
+    fn failed_launch_keeps_the_saved_frame_available() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = Settings {
+            folder: dir.path().into(),
+            editor: dir.path().join("missing editor.exe"),
+            dpi: 600,
+            ..Default::default()
+        };
+        let mut app = App::new(settings, true);
+        app.device = Some(capture::probe(true)?);
+        app.scan(false);
+        let ctx = egui::Context::default();
+        let started = std::time::Instant::now();
+        while app.work.is_some() && started.elapsed() < Duration::from_secs(10) {
+            app.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.work.is_none() && app.error);
+        assert!(app.last.as_ref().unwrap().0.is_file());
+        assert!(app.status.contains("Demo-0001.tif"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editor_gets_one_absolute_path_even_with_spaces() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let exe = dir.path().join("mock editor");
+        let scan = dir.path().join("roll 1 & 2.tif");
+        std::fs::write(&exe, "#!/bin/sh\n[ \"$#\" = 1 ] && touch \"$1\"\n")?;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700))?;
+        open_editor(&exe, &scan)?;
+        for _ in 0..100 {
+            if scan.exists() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        anyhow::bail!("The editor did not receive the expected path")
+    }
+
+    #[test]
+    fn shots_scanner() -> Result<()> {
+        let Some(dir) = std::env::var_os("SCANNER_SHOTS").map(PathBuf::from) else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&dir)?;
+        for state in ["preview", "monochrome", "disconnected", "busy"] {
+            let settings = Settings {
+                folder: PathBuf::from(r"C:\Pictures\Film scans"),
+                format: if state == "monochrome" {
+                    Format::Dng
+                } else {
+                    Format::Tiff
+                },
+                bits: if state == "monochrome" { 16 } else { 48 },
+                ..Default::default()
+            };
+            let mut app = App::new(settings, true);
+            app.device = Some(capture::probe(true)?);
+            app.status = "Preview only · No file saved".into();
+            let frame = capture::run(
+                &Job {
+                    dpi: 600,
+                    bits: app.settings.bits,
+                    backend: capture::Backend::Demo,
+                    compress_tiff: false,
+                    output: None,
+                },
+                Arc::default(),
+            )?;
+            if state == "disconnected" {
+                app.demo = false;
+                app.device = None;
+                app.fail("No 8300i in WIA. Check power, USB and the Plustek driver. Close other scanning apps and retry.".into());
+            } else if state == "busy" {
+                app.work = Some(Work {
+                    rx: mpsc::channel().1,
+                    progress: Arc::default(),
+                    label: "Scanning at 3600 dpi".into(),
+                });
+            }
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(1010., 660.))
+                .wgpu()
+                .build_ui(move |ui| {
+                    if app.device.is_some() && app.texture.is_none() {
+                        let image = egui::ColorImage::from_rgb([864, 576], frame.preview.as_raw());
+                        app.texture = Some(ui.ctx().load_texture(
+                            "demo",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                        app.caption = "864 × 576 px".into();
+                    }
+                    app.draw(ui);
+                });
+            harness.run_steps(5);
+            harness
+                .render()
+                .unwrap()
+                .save(dir.join(format!("{state}.png")))?;
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,18 @@
+[extension]
+id = "app.rawmakase-scanner.source"
+name = "RAWmakase Scanner"
+version = "0.3.0"
+rawmakase = ">=0.1"
+api = 3
+description = "Add finished scans from RAWmakase Scanner to the open catalog."
+
+[access]
+files = "any"
+
+[program]
+path = "scanner-source"
+start = "with-app"
+
+[[source]]
+id = "scanner"
+name = "Plustek 8300i scans"
