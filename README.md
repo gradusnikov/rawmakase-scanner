@@ -1,4 +1,4 @@
-# RAWmakase Scanner
+# <img src="assets/scanner.png" width="48" height="48" alt="" align="middle"> RAWmakase Scanner
 
 Scan 35 mm film on Windows with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
@@ -99,6 +99,17 @@ Earlier hardware tests with the Windows app completed a real 600 dpi preview. Th
 
 ## Build
 
-The standalone Cargo project uses the same egui fork as RAWmakase. With stable Rust and the Windows MSVC build tools, run `cargo build --release --locked`. The executable is in `target/release`. Run `cargo test --locked` for the portable tests. Set `SCANNER_SHOTS` to an output folder to render UI screenshots with wgpu. Set `SCANNER_TEST_OUTPUT` to a scratch folder to retain synthetic frames for testing with RAWmakase. Set `SCANNER_FULL_SIZE_OUTPUT` to a scratch folder to generate 3600 dpi RGB + IR test files.
+The standalone Cargo project uses the same egui fork as RAWmakase. With stable Rust, the Windows SDK and the MSVC build tools, run `cargo build --release --locked`. The executable is in `target/release`. Run `cargo test --locked` for the portable tests. Set `SCANNER_SHOTS` to an output folder to render UI screenshots with wgpu. Set `SCANNER_TEST_OUTPUT` to a scratch folder to retain synthetic frames for testing with RAWmakase. Set `SCANNER_FULL_SIZE_OUTPUT` to a scratch folder to generate 3600 dpi RGB + IR test files.
 
 The project also builds `scanner-source.exe`. To rebuild the extension with RAWmakase’s cargo-rawmakase tool on Windows x64, run `cargo rawmakase package --target windows-x86_64 --program target/release/scanner-source.exe --include RAWmakase-SDK-LICENSE.txt`. The extension uses the Rust SDK pinned in Cargo.toml.
+
+### App icon
+
+The editable artwork is in [assets/scanner.svg](assets/scanner.svg). Cargo uses the checked-in PNG for the app window and the multi-size ICO for the Windows executable. To regenerate them after editing the SVG, run these commands from the repository root with Inkscape and ImageMagick installed.
+
+```sh
+mkdir -p target
+inkscape assets/scanner.svg -w 1024 -o target/scanner-master.png
+convert target/scanner-master.png -strip -density 0 -define icon:auto-resize=256,128,96,64,48,40,32,24,20,16 assets/scanner.ico
+convert 'assets/scanner.ico[0]' -strip PNG32:assets/scanner.png
+```

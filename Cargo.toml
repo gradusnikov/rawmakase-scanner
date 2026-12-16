@@ -1,6 +1,6 @@
 [package]
 name = "rawmakase-scanner"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 default-run = "rawmakase-scanner"
 
@@ -28,6 +28,9 @@ winit = { git = "https://github.com/crmne/winit", rev = "dc09323e032a405a8a165ae
 [profile.release]
 strip = true
 opt-level = 2
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

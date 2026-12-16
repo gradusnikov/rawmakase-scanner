@@ -643,6 +643,10 @@ fn main() -> eframe::Result {
     app.preferences = Some(prefs);
     app.detect();
     let viewport = egui::ViewportBuilder::default()
+        .with_icon(
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/scanner.png"))
+                .expect("bundled scanner icon"),
+        )
         .with_inner_size([1010., 660.])
         .with_min_inner_size([765., 560.]);
     eframe::run_native(

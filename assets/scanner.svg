@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>RAWmakase Scanner — Pacific light</title>
+  <defs>
+    <linearGradient id="rim" x2="0.22" y2="1">
+      <stop stop-color="#b5c3d7"/><stop offset=".35" stop-color="#57647d"/>
+      <stop offset=".7" stop-color="#293751"/><stop offset="1" stop-color="#0b101d"/>
+    </linearGradient>
+    <linearGradient id="film" x2=".28" y2="1">
+      <stop stop-color="#42485b"/><stop offset=".32" stop-color="#222739"/>
+      <stop offset=".77" stop-color="#111725"/><stop offset="1" stop-color="#252c40"/>
+    </linearGradient>
+    <linearGradient id="slot" x2="0" y2="1">
+      <stop stop-color="#a8b8ce"/><stop offset=".4" stop-color="#e4ecf7"/><stop offset="1" stop-color="#fffcf0"/>
+    </linearGradient>
+    <g id="hole">
+      <rect x="-11" y="-8" width="22" height="16" rx="4" fill="#060d1b"/>
+      <rect x="-10" y="-6" width="20" height="13" rx="3" fill="url(#slot)"/>
+    </g>
+    <g id="sprockets">
+      <use xlink:href="#hole" x="38"/><use xlink:href="#hole" x="74"/>
+      <use xlink:href="#hole" x="110"/><use xlink:href="#hole" x="146"/>
+      <use xlink:href="#hole" x="182"/><use xlink:href="#hole" x="218"/>
+    </g>
+    <clipPath id="frame"><rect x="22" y="52" width="212" height="152" rx="12"/></clipPath>
+    <linearGradient id="sky" x2=".18" y2="1">
+      <stop stop-color="#bb3263"/><stop offset=".4" stop-color="#ff6146"/>
+      <stop offset=".76" stop-color="#ffab47"/><stop offset="1" stop-color="#ffdd80"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#fffab4"/><stop offset="1" stop-color="#ffcc58" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fffff4"/><stop offset="1" stop-color="#ffeda4"/>
+    </linearGradient>
+    <linearGradient id="ocean" x2="0" y2="1">
+      <stop stop-color="#03c8ce"/><stop offset=".22" stop-color="#008bb5"/><stop offset="1" stop-color="#123367"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#00fffa" stop-opacity="0"/><stop offset=".5" stop-color="#16ffff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#00fbff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ray">
+      <stop stop-color="#45eefc"/><stop offset=".35" stop-color="#feffff"/>
+      <stop offset=".72" stop-color="#efffff"/><stop offset="1" stop-color="#45eefc"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="12" width="244" height="234" rx="36" fill="url(#rim)"/>
+  <rect x="8" y="15" width="240" height="226" rx="34" fill="url(#film)"/>
+  <use xlink:href="#sprockets" y="34"/>
+  <use xlink:href="#sprockets" y="222"/>
+  <rect x="20" y="49" width="216" height="157" rx="14" fill="#080d17"/>
+  <g clip-path="url(#frame)">
+    <path d="M22 52h212v105H22z" fill="url(#sky)"/>
+    <circle cx="164" cy="120" r="95" fill="url(#halo)"/>
+    <circle cx="164" cy="120" r="40" fill="url(#sun)"/>
+    <path d="M22 118L54 100Q65 94 82 106L104 120Q126 135 145 137L198 154H22Z" fill="#cb4e44"/>
+    <path d="M22 95L56 110Q72 117 86 130L117 140L148 155H22Z" fill="#522552"/>
+    <path d="M22 121L40 126L57 137L81 142L106 155H22ZM234 122L217 128L203 143L169 155H234Z" fill="#231e45"/>
+    <path d="M22 154h212v50H22z" fill="url(#ocean)"/>
+    <path fill="#56f4f3" d="M107 158h107l-48 5 32 2-59 2 17-4zM125 172l56-3 15 3-37 3zM143 180h40l-17 3zM152 189h20l-7 2z"/>
+    <path fill="#163364" d="M22 158l67 3-35 5 19 2-51 8zm212 6-37 4 25 3-17 3 29 1z"/>
+    <path fill="#141f43" d="M22 177l69-5-38 9 23 3-54 9zM22 200l34-6 69 1-29 9H22zm212-16-47 4 34 3-26 5 39-2z"/>
+  </g>
+  <rect x="6" y="133" width="244" height="42" fill="url(#light)"/>
+  <rect x="1" y="149" width="254" height="10" rx="5" fill="#00dce8"/>
+  <rect x="2" y="151" width="252" height="6" rx="3" fill="url(#ray)"/>
+</svg>
