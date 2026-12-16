@@ -3,6 +3,7 @@ mod capture;
 mod dng;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod plustek;
+mod preview;
 #[cfg(windows)]
 mod wia;
 
@@ -62,6 +63,8 @@ struct Settings {
     format: Format,
     #[serde(default)]
     compress_tiff: bool,
+    #[serde(default)]
+    preview: preview::View,
 }
 
 impl Default for Settings {
@@ -88,6 +91,7 @@ impl Default for Settings {
             bits: 48,
             format: Format::Tiff,
             compress_tiff: false,
+            preview: Default::default(),
         }
     }
 }
@@ -128,6 +132,7 @@ struct App {
     work: Option<Work>,
     status: String,
     error: bool,
+    preview: Option<preview::Preview>,
     texture: Option<egui::TextureHandle>,
     caption: String,
     last: Option<(PathBuf, Negative)>,
@@ -143,6 +148,7 @@ impl App {
             work: None,
             status: String::new(),
             error: false,
+            preview: None,
             texture: None,
             caption: String::new(),
             last: None,
@@ -177,6 +183,7 @@ impl App {
 
     fn detect(&mut self) {
         self.device = None;
+        self.preview = None;
         self.texture = None;
         self.last = None;
         let demo = self.demo;
@@ -267,6 +274,18 @@ impl App {
         }
     }
 
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let pixels = preview.render(self.settings.preview);
+        let image = egui::ColorImage::from_rgb(
+            [pixels.width() as usize, pixels.height() as usize],
+            pixels.as_raw(),
+        );
+        self.texture = Some(ctx.load_texture("film", image, egui::TextureOptions::LINEAR));
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(work) = &self.work else { return };
         let result = match work.rx.try_recv() {
@@ -308,14 +327,8 @@ impl App {
             }
             Ok(Event::Scanned(frame, library)) => {
                 let (w, h) = frame.size;
-                let image = egui::ColorImage::from_rgb(
-                    [
-                        frame.preview.width() as usize,
-                        frame.preview.height() as usize,
-                    ],
-                    frame.preview.as_raw(),
-                );
-                self.texture = Some(ctx.load_texture("film", image, egui::TextureOptions::LINEAR));
+                self.preview = Some(frame.preview);
+                self.refresh_preview(ctx);
                 self.caption = format!("{w} × {h} px");
                 if let Some(path) = frame.path {
                     self.status = format!("Saved {}", path.display());
@@ -421,8 +434,8 @@ impl App {
             let action = if s.add_to_library { "Show added scan" } else { "Open scans in RAWmakase" };
             ui.checkbox(&mut s.auto_open, action);
             if s.add_to_library {
-                ui.checkbox(&mut s.auto_negative, "Invert negative + Auto Levels")
-                    .on_hover_text("Requires RAWmakase source conversion support. Monochrome scans use B&W, RGB scans use Color. Leave off for slides.");
+                ui.checkbox(&mut s.auto_negative, "Invert + level on import")
+                    .on_hover_text("Ask RAWmakase to invert and apply Auto Levels to new imports. Requires editor support. Monochrome uses B&W, RGB uses Color. Leave off for slides.");
                 match Library::connected() {
                     Ok(target) => ui.colored_label(MUTED, format!("Catalog · {}", target.catalog)),
                     Err(e) => ui.colored_label(ACCENT, e.to_string()),
@@ -548,9 +561,19 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Frame preview").size(16.).strong());
-                    if self.texture.is_some() {
+                    if self.texture.is_some() && ui.available_width() >= 350. {
                         ui.colored_label(MUTED, &self.caption);
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let view = &mut self.settings.preview;
+                        let levels = ui.checkbox(&mut view.auto_levels, "Auto Levels")
+                            .on_hover_text("Adjust preview contrast and color per channel. Saved files stay unchanged.");
+                        let invert = ui.checkbox(&mut view.invert, "Invert negative")
+                            .on_hover_text("Show a positive preview. Enable Auto Levels to compensate for the orange mask.");
+                        if invert.changed() || levels.changed() {
+                            self.refresh_preview(ui.ctx());
+                        }
+                    });
                 });
                 let rect = ui.available_rect_before_wrap().shrink2(vec2(0., 36.));
                 if let Some(texture) = &self.texture {
@@ -605,7 +628,7 @@ impl App {
                     } else {
                         ui.colored_label(
                             MUTED,
-                            "For negatives, open the Negative panel in RAWmakase Develop.",
+                            "Preview adjustments leave saved scans unchanged.",
                         );
                     }
                 });
@@ -751,6 +774,87 @@ mod tests {
     }
 
     #[test]
+    fn preview_toggles_update_the_current_frame_without_scanning() -> Result<()> {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let settings = Settings {
+            auto_open: false,
+            ..Default::default()
+        };
+        let mut old = serde_json::to_value(&settings)?;
+        old.as_object_mut().unwrap().remove("preview");
+        let mut app = App::new(serde_json::from_value(old)?, true);
+        assert!(!app.settings.preview.invert && !app.settings.preview.auto_levels);
+        app.device = Some(capture::probe(true)?);
+        let pixels = image::ImageBuffer::from_fn(64, 32, |x, _| image::Rgb([x as u16 * 1000; 3]));
+        app.preview = Some(preview::Preview::new(
+            image::DynamicImage::ImageRgb16(pixels),
+            true,
+        ));
+        app.caption = "10368 × 7200 px".into();
+        let mut harness = Harness::builder()
+            .with_size(vec2(765., 560.))
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    if app.texture.is_none() {
+                        app.refresh_preview(ui.ctx());
+                    }
+                    app.draw(ui)
+                },
+                app,
+            );
+        harness.run_steps(3);
+        for label in ["Invert negative", "Auto Levels"] {
+            let id = harness.state().texture.as_ref().unwrap().id();
+            harness.get_by_label(label).click();
+            harness.run_steps(4);
+            let app = harness.state();
+            assert_ne!(id, app.texture.as_ref().unwrap().id());
+            assert!(app.work.is_none() && app.last.is_none());
+            assert!(!app.settings.auto_negative);
+        }
+        let saved: Settings =
+            serde_json::from_value(serde_json::to_value(&harness.state().settings)?)?;
+        assert!(saved.preview.invert && saved.preview.auto_levels);
+        Ok(())
+    }
+
+    #[test]
+    fn toggling_the_preview_never_changes_a_saved_frame() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for format in [Format::Tiff, Format::Dng] {
+            let mut app = App::new(
+                Settings {
+                    folder: dir.path().to_owned(),
+                    format,
+                    auto_open: false,
+                    dpi: 600,
+                    ..Default::default()
+                },
+                true,
+            );
+            app.device = Some(capture::probe(true)?);
+            let mut files = Vec::new();
+            for on in [false, true] {
+                app.settings.preview = preview::View {
+                    invert: on,
+                    auto_levels: on,
+                };
+                app.scan(false);
+                let ctx = egui::Context::default();
+                let started = std::time::Instant::now();
+                while app.work.is_some() && started.elapsed() < Duration::from_secs(12) {
+                    app.poll(&ctx);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(app.work.is_none() && !app.error, "{}", app.status);
+                files.push(std::fs::read(&app.last.as_ref().unwrap().0)?);
+            }
+            assert!(files[0] == files[1], "{format:?} output changed");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn shots_scanner() -> Result<()> {
         let Some(dir) = std::env::var_os("SCANNER_SHOTS").map(PathBuf::from) else {
             return Ok(());
@@ -791,18 +895,16 @@ mod tests {
                     label: "Scanning at 3600 dpi".into(),
                 });
             }
+            if app.device.is_some() {
+                app.preview = Some(frame.preview);
+                app.caption = format!("{} × {} px", frame.size.0, frame.size.1);
+            }
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(vec2(1010., 660.))
                 .wgpu()
                 .build_ui(move |ui| {
-                    if app.device.is_some() && app.texture.is_none() {
-                        let image = egui::ColorImage::from_rgb([864, 576], frame.preview.as_raw());
-                        app.texture = Some(ui.ctx().load_texture(
-                            "demo",
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ));
-                        app.caption = "864 × 576 px".into();
+                    if app.texture.is_none() {
+                        app.refresh_preview(ui.ctx());
                     }
                     app.draw(ui);
                 });

@@ -2,28 +2,39 @@
 
 Scan 35 mm film on Windows with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
-**[Download v0.3.0 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.0/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.0) · [Build from source](#build)
+**[Download v0.3.1 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.1/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.1) · [Build from source](#build)
 
-![RAWmakase Scanner showing a 3600 dpi color negative of a lifeguard tower on an LA beach, with DNG and library import selected](docs/preview.png)
+![RAWmakase Scanner showing the positive preview of a lifeguard tower on an LA beach with Invert negative and Auto Levels enabled](docs/preview.png)
 
-*An LA beach negative scanned at 5184 × 3600 pixels. The orange mask stays visible until RAWmakase converts the negative.*
+*An LA beach negative scanned at 5184 × 3600 pixels. The preview shows a positive while the DNG retains the original negative.*
 
 ## Compatibility
 
 - **Windows x64 and OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
 - Keep the Plustek driver and QuickScan Plus installed. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
-- RAWmakase is optional for saving files. Use **TIFF · 64-bit RGB + IR** for infrared dust removal with existing RAWmakase builds. DNG infrared and automatic inversion on import each need editor support.
+- RAWmakase is optional for saving files. Use **TIFF · 64-bit RGB + IR** for infrared dust removal with existing RAWmakase builds. [DNG infrared](https://github.com/pch/rawmakase/pull/1633) and [automatic inversion on import](https://github.com/pch/rawmakase/pull/1634) each need editor support.
 - This is an independent, unsigned pre-release. Try **Demo** to explore the controls without accessing the scanner.
 
 ## Scan a frame
 
 1. Connect the scanner, power it on and close other scanning apps. Extract the ZIP and open `rawmakase-scanner.exe`. The app should show **Plustek ScanAPI**. Select **Refresh** after reconnecting.
-2. Insert the holder, choose a format and select **Preview**. The app scans at 600 dpi without saving. Monochrome formats preview in grayscale. Color negatives retain their orange mask in RGB mode. The preview uses a display curve so you can check framing.
+2. Insert the holder, choose a format and select **Preview**. The app scans at 600 dpi without saving. For negatives, turn on **Invert negative** and **Auto Levels** above the preview.
 3. Choose a folder under **Save to**. For infrared choose **TIFF · 64-bit RGB + IR** at **3600 dpi** (about 151 MiB). For RGB alone choose **TIFF · 48-bit RGB** and **3600 dpi**. This produces a 5184 × 3600 frame of about 107 MiB. The table below lists the TIFF and DNG options.
 4. Select **Scan frame**. Wait for the carriage to finish before advancing the holder manually. Scans are numbered from `Frame-0001.tif` or `Frame-0001.dng`. Existing files are never replaced. Cancellation takes effect between blocks or when the current driver or encoding call returns.
 5. With library import off, **Open scans in RAWmakase** starts the installed editor with the saved file. If needed, use **Locate RAWmakase** to choose `rawmakase.exe`. The link below the preview can send the last saved file again. To avoid launching a separate window for every exposure, turn off automatic opening and import the finished folder together.
 
-In RAWmakase, open **Develop > Negative**, set **Film** to **Color** or **B&W**, pick a clear film edge if available, crop out the holder, and use **Auto** on the Levels row. For slides leave Negative off. The utility leaves inversion, levels and edits to RAWmakase. Opening a photo in RAWmakase may add its folder to the active catalog.
+In RAWmakase, open **Develop > Negative**, set **Film** to **Color** or **B&W**, pick a clear film edge if available, crop out the holder, and use **Auto** on the Levels row. For slides leave Negative off. RAWmakase handles the full-resolution edit. Opening a photo in RAWmakase may add its folder to the active catalog.
+
+## Preview controls
+
+Choose either option before or after a preview or a full scan. Both update the displayed frame immediately, without moving the scanner. They start off and the app remembers your choices.
+
+- **Invert negative** reverses the tones, including for monochrome scans.
+- **Auto Levels** adjusts contrast separately for each channel. With inversion enabled it also compensates for the orange film base. Leave inversion off to try levels on a slide. A nearly blank frame may have too little contrast to adjust.
+
+Clear both boxes to see the original preview. The scanner estimates levels from a small copy of the visible image, ignoring the outer edges and extreme samples. This works locally without RAWmakase or its CLI. The result can differ from RAWmakase’s full development. Neither option changes the saved TIFF, DNG, infrared data or library edits.
+
+**Invert + level on import** in the sidebar separately asks RAWmakase to develop new library photos. It requires a compatible editor.
 
 ## Output options
 
@@ -55,10 +66,10 @@ The two passes use the same geometry. Mechanical registration can vary slightly.
 ## Add scans directly to the library
 
 1. Extract the Windows ZIP. Keep the included `.rmext` file intact and keep its filename.
-2. Open the desired catalog in RAWmakase. Go to **Preferences > Extensions > Add Extension > From File…** and select `app.rawmakase-scanner.source-0.3.0-windows-x86_64.rmext`. Update both the executable and the extension for DNG imports. Review the local extension and install it. An unofficial extension is marked **Not reviewed**.
+2. Open the desired catalog in RAWmakase. Go to **Preferences > Extensions > Add Extension > From File…** and select `app.rawmakase-scanner.source-0.3.0-windows-x86_64.rmext`. If the 0.3.0 extension is already installed, you only need to update the scanner executable. Review the local extension and install it. An unofficial extension is marked **Not reviewed**.
 3. On the **RAWmakase Scanner** extension page, under **Settings > Photo sources**, enable **Plustek 8300i scans** for that catalog. RAWmakase manages this choice separately for each catalog.
 4. Keep RAWmakase open. Check **Add to RAWmakase library** in the scanner and verify the catalog name. **Show added scan** selects the new photo in Library or opens it in Develop. Clear it to continue scanning without changing the selection.
-5. For negatives, optionally enable **Invert negative + Auto Levels**. This asks RAWmakase to convert newly imported photos using its Negative panel and Auto Levels. The scanner requests B&W for monochrome scans and Color for RGB scans, including RGB + IR. Choose monochrome when scanning B&W negatives. Leave this option off for slides. The scan file stays untouched.
+5. For negatives, optionally enable **Invert + level on import**. This asks RAWmakase to convert newly imported photos using its Negative panel and Auto Levels. The scanner requests B&W for monochrome scans and Color for RGB scans, including RGB + IR. Choose monochrome when scanning B&W negatives. Leave this option off for slides. The scan file stays untouched.
 
 Automatic conversion needs a RAWmakase build with support for negative conversion on source import. Earlier versions may import the scan without converting it. Check the scanner status and use the Negative panel manually if needed. The conversion starts in the editor after import and may take time. Re-adding an existing photo does not trigger a new conversion.
 

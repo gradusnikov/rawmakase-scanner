@@ -1,3 +1,4 @@
+use crate::preview::Preview;
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageBuffer, Rgb};
 #[cfg(any(windows, test))]
@@ -100,7 +101,7 @@ impl Progress {
 }
 
 pub struct ResultFrame {
-    pub preview: image::RgbImage,
+    pub preview: Preview,
     pub size: (u32, u32),
     pub path: Option<PathBuf>,
 }
@@ -184,12 +185,14 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
     progress.check()?;
     let size = (frame.width(), frame.height());
     let small = frame.thumbnail(size.0.min(1400), size.1.min(1000));
-    let preview = match job.backend {
-        Backend::Demo if job.bits != 24 => display_linear(small),
+    let linear = match job.backend {
+        Backend::Demo => job.bits != 24,
         #[cfg(all(windows, target_arch = "x86_64"))]
-        Backend::Plustek => display_linear(small),
-        _ => small.into_rgb8(),
+        Backend::Plustek => true,
+        #[cfg(windows)]
+        Backend::Wia => false,
     };
+    let preview = Preview::new(small, linear);
     let path = if let Some((mut temp, format)) = output {
         progress.percent.store(100, Ordering::Relaxed);
         write_frame(
@@ -237,24 +240,6 @@ fn linear_profile() -> Result<Vec<u8>> {
         *channel = Some(ToneReprCurve::Lut(vec![]));
     }
     Ok(profile.encode()?)
-}
-
-fn display_linear(image: DynamicImage) -> image::RgbImage {
-    let pixels = image.into_rgb16();
-    let lut: Vec<_> = (0..=u16::MAX)
-        .map(|v| {
-            let l = v as f32 / 65535.;
-            let s = if l <= 0.0031308 {
-                12.92 * l
-            } else {
-                1.055 * l.powf(1. / 2.4) - 0.055
-            };
-            (s * 255.).round() as u8
-        })
-        .collect();
-    ImageBuffer::from_fn(pixels.width(), pixels.height(), |x, y| {
-        Rgb(pixels.get_pixel(x, y).0.map(|v| lut[v as usize]))
-    })
 }
 
 #[cfg(any(windows, test))]
@@ -454,7 +439,8 @@ mod tests {
             assert!(matches!(channel, Some(moxcms::ToneReprCurve::Lut(t)) if t.is_empty()));
         }
         let image = ImageBuffer::from_pixel(1, 1, Rgb([0, 32768, 65535]));
-        let preview = display_linear(DynamicImage::ImageRgb16(image));
+        let preview =
+            Preview::new(DynamicImage::ImageRgb16(image), true).render(Default::default());
         assert_eq!(preview.get_pixel(0, 0).0, [0, 188, 255]);
         Ok(())
     }
@@ -577,17 +563,13 @@ mod tests {
         let samples = demo_frame(&job);
         let preview = run(&job, Arc::default())?;
         assert!(preview.path.is_none());
-        assert!(
-            preview
-                .preview
-                .pixels()
-                .all(|p| p[0] == p[1] && p[1] == p[2])
-        );
+        let pixels = preview.preview.render(Default::default());
+        assert!(pixels.pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
         for compress in [false, true] {
             job.compress_tiff = compress;
             job.output = Some((dir.path().to_owned(), Format::Tiff));
             let frame = run(&job, Arc::default())?;
-            assert_eq!(frame.preview, preview.preview);
+            assert_eq!(frame.preview.render(Default::default()), pixels);
             let path = frame.path.unwrap();
             let (decoded, icc) = decode(&path, 16)?;
             assert_eq!(decoded.color(), image::ColorType::L16);
