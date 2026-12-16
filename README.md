@@ -2,7 +2,7 @@
 
 Scan 35 mm film on Windows with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
-**[Download v0.3.1 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.1/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.1) · [Build from source](#build)
+**[Download v0.3.2 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
 
 ![RAWmakase Scanner showing the positive preview of a lifeguard tower on an LA beach with Invert negative and Auto Levels enabled](docs/preview.png)
 
@@ -35,6 +35,12 @@ Choose either option before or after a preview or a full scan. Both update the d
 Clear both boxes to see the original preview. The scanner estimates levels from a small copy of the visible image, ignoring the outer edges and extreme samples. This works locally without RAWmakase or its CLI. The result can differ from RAWmakase’s full development. Neither option changes the saved TIFF, DNG, infrared data or library edits.
 
 **Invert + level on import** in the sidebar separately asks RAWmakase to develop new library photos. It requires a compatible editor.
+
+## Saved settings
+
+The app saves changes as you make them in `%APPDATA%\RAWmakase Scanner\config\settings.json`. It remembers the folder, editor, scan format and depth, resolution, TIFF compression, preview controls, RAWmakase options and **Demo** checkbox. The `--demo` command line switch applies to one launch. If the driver temporarily offers fewer scan modes, your preferred mode returns when it becomes available again.
+
+If the app cannot save, select **Retry** after fixing the reported problem. For damaged settings the app keeps a `settings-invalid-*.json` backup in the same folder and tries to recover the older Windows format. Check the import options after recovery. If recovery fails, the app uses defaults. To reset preferences manually, close the app and rename `settings.json`.
 
 ## Output options
 

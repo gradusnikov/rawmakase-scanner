@@ -4,6 +4,7 @@ mod dng;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod plustek;
 mod preview;
+mod settings;
 #[cfg(windows)]
 mod wia;
 
@@ -41,68 +42,13 @@ use anyhow::{Context, Result};
 use capture::{Capabilities, Format, Job, Progress, ResultFrame};
 use eframe::egui::{self, Color32, RichText, Ui, vec2};
 use rawmakase_scanner::{Library, Negative, Receipt};
-use serde::{Deserialize, Serialize};
+use settings::{Preferences, Settings, settings_path};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::Duration;
 
 const ACCENT: Color32 = Color32::from_rgb(255, 180, 103);
 const MUTED: Color32 = Color32::from_rgb(168, 175, 184);
-
-#[derive(Serialize, Deserialize)]
-struct Settings {
-    folder: PathBuf,
-    editor: PathBuf,
-    auto_open: bool,
-    #[serde(default)]
-    add_to_library: bool,
-    #[serde(default)]
-    auto_negative: bool,
-    dpi: u32,
-    bits: u32,
-    format: Format,
-    #[serde(default)]
-    compress_tiff: bool,
-    #[serde(default)]
-    preview: preview::View,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        let home = directories::UserDirs::new();
-        let pictures = home
-            .as_ref()
-            .map(|d| d.picture_dir().unwrap_or(d.home_dir()).to_owned())
-            .unwrap_or_else(|| PathBuf::from("Pictures"));
-        let editor = ["LOCALAPPDATA", "ProgramFiles"]
-            .into_iter()
-            .filter_map(std::env::var_os)
-            .flat_map(|base| [PathBuf::from(&base).join("Programs"), PathBuf::from(base)])
-            .map(|base| base.join("RAWmakase/rawmakase.exe"))
-            .find(|path| path.is_file())
-            .unwrap_or_default();
-        Self {
-            folder: pictures.join("Film scans"),
-            editor,
-            auto_open: true,
-            add_to_library: false,
-            auto_negative: false,
-            dpi: 3600,
-            bits: 48,
-            format: Format::Tiff,
-            compress_tiff: false,
-            preview: Default::default(),
-        }
-    }
-}
-
-fn settings_path() -> Option<PathBuf> {
-    Some(
-        directories::ProjectDirs::from("", "", "RAWmakase Scanner")?
-            .config_dir()
-            .join("settings.json"),
-    )
-}
 
 fn open_editor(exe: &Path, path: &Path) -> Result<()> {
     anyhow::ensure!(exe.is_file(), "Choose the RAWmakase executable.");
@@ -126,6 +72,7 @@ struct Work {
 }
 
 struct App {
+    preferences: Option<Preferences>,
     settings: Settings,
     demo: bool,
     device: Option<Capabilities>,
@@ -142,8 +89,9 @@ struct App {
 impl App {
     fn new(settings: Settings, demo: bool) -> Self {
         Self {
+            preferences: None,
+            demo: demo || settings.demo,
             settings,
-            demo,
             device: None,
             work: None,
             status: String::new(),
@@ -195,21 +143,22 @@ impl App {
     fn scan(&mut self, preview: bool) {
         let Some(device) = &self.device else { return };
         let s = &self.settings;
+        let (format, bits, dpi) = s.mode(Some(device));
         let job = Job {
-            dpi: if preview { device.preview_dpi() } else { s.dpi },
-            bits: if preview && s.bits != 16 && device.depths.contains(&24) {
+            dpi: if preview { device.preview_dpi() } else { dpi },
+            bits: if preview && bits != 16 && device.depths.contains(&24) {
                 24
             } else {
-                s.bits
+                bits
             },
             backend: device.backend,
             compress_tiff: s.compress_tiff,
-            output: (!preview).then(|| (s.folder.clone(), s.format)),
+            output: (!preview).then(|| (s.folder.clone(), format)),
         };
         let link = !preview && s.add_to_library;
         let verb = if preview {
             "Previewing"
-        } else if s.format.infrared() {
+        } else if format.infrared() {
             "Scanning IR + RGB · Keep the holder still"
         } else {
             "Scanning"
@@ -302,20 +251,6 @@ impl App {
             Err(e) => self.fail(format!("{e:#}")),
             Ok(Event::Added(status)) => self.status = status,
             Ok(Event::Found(device)) => {
-                let s = &mut self.settings;
-                if !device.resolutions.contains(&s.dpi) {
-                    s.dpi = *device
-                        .resolutions
-                        .iter()
-                        .min_by_key(|v| v.abs_diff(3600))
-                        .unwrap();
-                }
-                if !device.depths.contains(&s.bits) {
-                    s.bits = device.depths[0];
-                }
-                if !device.supports(s.format, s.bits) {
-                    s.format = Format::Tiff;
-                }
                 self.status = if self.demo {
                     "Demo uses a test image. No USB access.".into()
                 } else if !device.depths.contains(&48) {
@@ -332,7 +267,7 @@ impl App {
                 self.caption = format!("{w} × {h} px");
                 if let Some(path) = frame.path {
                     self.status = format!("Saved {}", path.display());
-                    let film = if self.settings.bits == 16 {
+                    let film = if self.settings.mode(self.device.as_ref()).1 == 16 {
                         Negative::Bw
                     } else {
                         Negative::Color
@@ -356,7 +291,9 @@ impl App {
         ui.add_enabled_ui(self.work.is_none(), |ui| {
             ui.label(RichText::new("Plustek 8300i").size(21.).strong());
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut self.demo, "Demo").changed() || ui.button("Refresh").clicked() {
+                let switch = ui.checkbox(&mut self.demo, "Demo").changed();
+                if switch { self.settings.demo = self.demo; }
+                if ui.button("Refresh").clicked() || switch {
                     self.detect();
                 }
             });
@@ -369,11 +306,12 @@ impl App {
             ui.separator();
             let ready = self.device.is_some();
             let s = &mut self.settings;
+            let (selected, depth, dpi) = s.mode(self.device.as_ref());
             ui.add_enabled_ui(ready, |ui| {
                 ui.label("Format");
                 egui::ComboBox::from_id_salt("format")
                     .width(ui.available_width())
-                    .selected_text(format_label(s.format, s.bits))
+                    .selected_text(format_label(selected, depth))
                     .show_ui(ui, |ui| {
                         if let Some(device) = &self.device {
                             for format in [Format::TiffIr, Format::Tiff, Format::DngIr, Format::Dng] {
@@ -383,7 +321,7 @@ impl App {
                                     }
                                     if ui
                                         .selectable_label(
-                                            (s.format, s.bits) == (format, bits),
+                                            (selected, depth) == (format, bits),
                                             format_label(format, bits),
                                         )
                                         .clicked()
@@ -395,20 +333,22 @@ impl App {
                             }
                         }
                     });
-                if !s.format.dng() {
+                if !selected.dng() {
                     ui.checkbox(&mut s.compress_tiff, "Lossless TIFF compression")
                         .on_hover_text("Deflate compression takes extra time and preserves every sample. Clear for uncompressed TIFF.");
-                } else if s.format.infrared() {
+                } else if selected.infrared() {
                     ui.label(RichText::new("IR needs DNG support in RAWmakase.").color(MUTED));
                 }
                 ui.label("Resolution");
                 egui::ComboBox::from_id_salt("resolution")
                     .width(ui.available_width())
-                    .selected_text(format!("{} dpi", s.dpi))
+                    .selected_text(format!("{dpi} dpi"))
                     .show_ui(ui, |ui| {
                         if let Some(device) = &self.device {
-                            for &dpi in &device.resolutions {
-                                ui.selectable_value(&mut s.dpi, dpi, format!("{dpi} dpi"));
+                            for &choice in &device.resolutions {
+                                if ui.selectable_label(choice == dpi, format!("{choice} dpi")).clicked() {
+                                    s.dpi = choice;
+                                }
                             }
                         }
                     });
@@ -518,6 +458,24 @@ impl App {
                     .fill(Color32::from_gray(34)),
             )
             .show(ui, |ui| {
+                if let Some(prefs) = &mut self.preferences
+                    && let Some(message) = &prefs.warning
+                {
+                    let retry = prefs.unsaved;
+                    let clicked = ui
+                        .horizontal(|ui| {
+                            ui.colored_label(ACCENT, message);
+                            ui.button(if retry { "Retry" } else { "Dismiss" }).clicked()
+                        })
+                        .inner;
+                    if clicked {
+                        if retry {
+                            prefs.save();
+                        } else {
+                            prefs.warning = None;
+                        }
+                    }
+                }
                 if let Some(work) = &self.work {
                     let pct = work.progress.percent.load(Ordering::Relaxed);
                     ui.horizontal(|ui| {
@@ -633,6 +591,9 @@ impl App {
                     }
                 });
             });
+        if let Some(prefs) = &mut self.preferences {
+            prefs.changed(&self.settings);
+        }
     }
 }
 
@@ -668,22 +629,18 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if let Some(path) = settings_path()
-            && let Some(parent) = path.parent()
-            && std::fs::create_dir_all(parent).is_ok()
-            && let Ok(json) = serde_json::to_vec_pretty(&self.settings)
+        if let Some(prefs) = &mut self.preferences
+            && prefs.unsaved
         {
-            let _ = std::fs::write(path, json);
+            prefs.save();
         }
     }
 }
 
 fn main() -> eframe::Result {
-    let settings = settings_path()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default();
-    let mut app = App::new(settings, std::env::args_os().any(|a| a == "--demo"));
+    let prefs = Preferences::open(settings_path());
+    let mut app = App::new(prefs.settings(), std::env::args_os().any(|a| a == "--demo"));
+    app.preferences = Some(prefs);
     app.detect();
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size([1010., 660.])
@@ -783,6 +740,9 @@ mod tests {
         let mut old = serde_json::to_value(&settings)?;
         old.as_object_mut().unwrap().remove("preview");
         let mut app = App::new(serde_json::from_value(old)?, true);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        app.preferences = Some(Preferences::open(Some(path.clone())));
         assert!(!app.settings.preview.invert && !app.settings.preview.auto_levels);
         app.device = Some(capture::probe(true)?);
         let pixels = image::ImageBuffer::from_fn(64, 32, |x, _| image::Rgb([x as u16 * 1000; 3]));
@@ -812,8 +772,9 @@ mod tests {
             assert!(app.work.is_none() && app.last.is_none());
             assert!(!app.settings.auto_negative);
         }
-        let saved: Settings =
-            serde_json::from_value(serde_json::to_value(&harness.state().settings)?)?;
+        // A second process can read both changes while the first is still open.
+        let saved: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
+        assert!(!saved.demo); // --demo is a one-launch override.
         assert!(saved.preview.invert && saved.preview.auto_levels);
         Ok(())
     }
@@ -847,7 +808,20 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 assert!(app.work.is_none() && !app.error, "{}", app.status);
-                files.push(std::fs::read(&app.last.as_ref().unwrap().0)?);
+                let mut bytes = std::fs::read(&app.last.as_ref().unwrap().0)?;
+                if format == Format::Tiff {
+                    // Separate scans can cross a second boundary. Ignore only the
+                    // ICC creation time (12 bytes before the "acsp" signature).
+                    let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(&bytes))?;
+                    let profile = decoder.get_tag_u8_vec(tiff::tags::Tag::IccProfile)?;
+                    assert_eq!(&profile[36..40], b"acsp");
+                    let start = bytes
+                        .windows(profile.len())
+                        .position(|w| w == profile)
+                        .unwrap();
+                    bytes[start + 24..start + 36].fill(0);
+                }
+                files.push(bytes);
             }
             assert!(files[0] == files[1], "{format:?} output changed");
         }
