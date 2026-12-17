@@ -37,6 +37,7 @@ pub trait Transport {
 }
 
 pub struct NusbTransport {
+    pub id: nusb::DeviceId,
     interface: nusb::Interface,
     ep_in: nusb::Endpoint<Bulk, In>,
     ep_out: nusb::Endpoint<Bulk, Out>,
@@ -87,6 +88,7 @@ impl NusbTransport {
             .endpoint::<Bulk, Out>(EP_BULK_OUT)
             .map_err(usb_err)?;
         Ok(Self {
+            id: info.id(),
             interface,
             ep_in,
             ep_out,

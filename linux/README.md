@@ -1,6 +1,10 @@
 # RAWmakase Scanner for Linux
 
-**0.4.0-alpha.2 · OpticFilm 8300i only · USB 07b3:181f**
+**0.4.0-alpha.3-dev · OpticFilm 8300i only · USB 07b3:181f**
+
+The public download below is alpha.2. The development build adds faster calibration on a warm scanner. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
+
+The app can reuse RGB gain, offset and dark measurements for up to three minutes at the same resolution and USB address. Each reuse requires a fresh lamp and optical black check. The app always measures a fresh white strip and calibrates infrared separately. A cold start, failed scan or cancellation discards the saved measurements. They stay in memory only. Launch with `RAWMAKASE_NO_CALIBRATION_CACHE=1 ./rawmakase-scanner` to measure the dark strip every time.
 
 The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.2 or newer. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
 
@@ -61,6 +65,16 @@ On 2026-12-17 the app's USB probe succeeded as a regular user. A command-line te
 | Monochrome DNG at 600 dpi | 864 × 600 in 16 s. RAWmakase 0.4.5 on Linux inspected and rendered it. |
 
 The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. RAWmakase 0.13.1 on the desktop imported the TIFF and used the infrared plane for dust removal. The older 0.4.5 CLI rejected the TIFF as an unknown RAW container. Hardware cancellation, other resolutions and DNG infrared remain unverified on this machine.
+
+## Warm scanner timing
+
+These are individual USB captures on one 8300i with the same film in the holder. Times include parking and exclude file encoding and RAWmakase import. These checks cover one negative and do not establish color accuracy across rolls.
+
+| Capture | alpha.2 | Development build |
+| --- | ---: | ---: |
+| 600 dpi RGB preview with fresh calibration | 15.67 s | 12.66–12.70 s |
+| 600 dpi repeat preview | — | 10.81–10.85 s |
+| 3600 dpi RGB + IR with fresh calibration | 51.61 s | 48.63 s |
 
 ## Build and tests
 

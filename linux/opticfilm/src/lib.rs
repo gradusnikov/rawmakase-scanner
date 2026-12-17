@@ -24,6 +24,7 @@ use crate::{
     usb::{NusbTransport, Transport},
 };
 pub use error::{Error, Result};
+use std::sync::Mutex;
 use std::time::Duration;
 pub use tables::RESOLUTIONS;
 
@@ -42,16 +43,29 @@ pub fn probe() -> Result<()> {
 /// The callback receives 0–99. Return false to cancel. A started pass is
 /// parked before the result is returned, also on short reads and cancellation.
 pub fn scan(dpi: u32, ir: bool, progress: impl FnMut(u32) -> bool) -> Result<Frame> {
+    // The GUI opens a new USB handle on a worker thread for every frame.
+    // Take ownership until both passes park. Any error drops all references.
+    static CACHE: Mutex<Option<(nusb::DeviceId, Vec<calibration::Reference>)>> = Mutex::new(None);
     let mode = Mode::new(dpi)?;
+    let previous = CACHE.lock().unwrap().take();
     let usb = NusbTransport::open()?;
+    let id = usb.id;
     let mut device = Device::new(usb);
+    if std::env::var_os("RAWMAKASE_NO_CALIBRATION_CACHE").is_none()
+        && let Some((origin, references)) = previous
+        && origin == id
+    {
+        device.references = references;
+    }
     if std::env::var_os("RAWMAKASE_USB_TRACE").is_some() {
         device.asic.trace = trace::Trace::timed(Box::new(std::io::stderr()));
     }
     if !device.asic.is_usb2()? {
         bail!("Scanner reports USB 1.1. Check the USB connection.")
     }
-    device.capture(mode, ir, progress)
+    let frame = device.capture(mode, ir, progress)?;
+    *CACHE.lock().unwrap() = Some((id, device.references));
+    Ok(frame)
 }
 
 fn check(keep_going: bool) -> Result<()> {

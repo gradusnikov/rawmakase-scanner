@@ -13,6 +13,7 @@ use crate::usb::Transport;
 
 pub struct Device<T: Transport> {
     pub asic: Asic<T>,
+    pub references: Vec<crate::calibration::Reference>,
     /// Analog front end registers 0x00-0x07 (gains at 2-4, offsets at 5-7).
     pub high_dpi: bool,
     pub pre_offset: bool,
@@ -36,6 +37,7 @@ impl<T: Transport> Device<T> {
     pub fn new(usb: T) -> Self {
         Self {
             asic: Asic::new(usb),
+            references: Vec::new(),
             high_dpi: false,
             pre_offset: true,
             frontend: FE_INITIAL,
@@ -51,6 +53,9 @@ impl<T: Transport> Device<T> {
         // PWRBIT-style check on 0x06: set once the scanner has been booted
         // since power-on.
         let cold = self.asic.read(0x06)? & 0x10 == 0;
+        if cold {
+            self.references.clear();
+        }
         self.boot(cold)?;
         self.set_fe_initial()
     }

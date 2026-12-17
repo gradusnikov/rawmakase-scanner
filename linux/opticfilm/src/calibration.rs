@@ -5,7 +5,7 @@
 //! gl128_run_asic_shading()). The ASIC applies the uploaded dark/gain table to
 //! the image when 0x01 has DVDSET.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::device::Device;
 use crate::error::{Result, bail};
@@ -24,6 +24,38 @@ const SHADING_GAIN_UNITY: u32 = 0x2000;
 const SHADING_GAIN_TARGET: u32 = 0xffff;
 
 type Rgb = [u32; 3];
+
+const REFERENCE_LIFETIME: Duration = Duration::from_secs(180);
+
+pub struct Reference {
+    dpi: u32,
+    measured: Instant,
+    codes: tables::FeCodes,
+    dark: Vec<Rgb>,
+    lamp: Reading,
+}
+
+#[derive(Clone, Copy)]
+struct Reading {
+    means: [f64; 3],
+    black: [f64; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LampCheck {
+    Cold,
+    Relit,
+    Validate,
+}
+
+impl Reading {
+    fn matches(&self, previous: &Self) -> bool {
+        (0..3).all(|c| {
+            (self.means[c] - previous.means[c]).abs() < 0.02 * previous.means[c]
+                && (self.black[c] - previous.black[c]).abs() <= 128.
+        })
+    }
+}
 
 /// Shading window: the image window at the ASIC's dpi.
 #[derive(Debug, Clone, Copy)]
@@ -280,31 +312,31 @@ impl<T: Transport> Device<T> {
             self.lamp_on()?;
             self.asic.sleep(Duration::from_millis(300));
         } else {
+            self.light = crate::device::Light::White;
             self.lamp_boot_sequence()?;
             self.lamp_on()?;
             if self.lamp_warmup_pending {
                 self.set_fe_codes(tables::SHADING_GAINS, tables::LAMP_OFFSETS)?;
-                self.wait_for_lamp(60, || progress(2))?;
+                self.wait_for_lamp(LampCheck::Cold, || progress(2))?;
                 self.lamp_warmup_pending = false;
             }
         }
         crate::check(progress(4))?;
-        let codes = self.search_frontend(ir)?;
-        crate::check(progress(6))?;
         let n = w.pixels as usize;
-        let dark = if ir {
-            vec![[0; 3]; n]
+        let mut reference = None;
+        let ir_dark;
+        let (codes, dark) = if ir {
+            let codes = self.search_frontend(true)?;
+            crate::check(progress(6))?;
+            ir_dark = vec![[0; 3]; n];
+            (codes, &ir_dark)
         } else {
-            self.lamp_off()?;
-            self.asic.sleep(Duration::from_millis(340));
-            let dark = self.dark_reference(&w, codes)?;
-            self.lamp_on()?;
-            self.wait_for_lamp(20, || progress(7))?;
-            dark
+            let r = reference.insert(self.rgb_reference(&w, progress)?);
+            (r.codes, &r.dark)
         };
         self.reset_stationary_scan_engine()?;
         let declared = declared_shading_size(w.pixels);
-        let unity = pack_shading_table(&dark, &vec![[SHADING_GAIN_UNITY; 3]; n], declared)?;
+        let unity = pack_shading_table(dark, &vec![[SHADING_GAIN_UNITY; 3]; n], declared)?;
         self.asic.write_ahb(AHB_SHADING, &unity)?;
         self.set_fe_codes(codes.0, codes.1)?;
         self.upload_ramp(tables::EXPOSURE * (1 + u32::from(mode.strip_linesel)) / 4)?;
@@ -329,34 +361,95 @@ impl<T: Transport> Device<T> {
                 bail!("Unusable white reference on channel {c}. Check the lamp and film holder.")
             }
         }
-        let measured = pack_shading_table(&dark, &shading_gains(&white, 1.0), declared)?;
+        let measured = pack_shading_table(dark, &shading_gains(&white, 1.0), declared)?;
         self.asic.write_ahb(AHB_SHADING, &measured)?;
+        self.references.extend(reference);
         Ok(None)
     }
+
+    fn rgb_reference(
+        &mut self,
+        w: &ShadingWindow,
+        progress: &mut impl FnMut(u32) -> bool,
+    ) -> Result<Reference> {
+        let dpi = w.dpiset * 6;
+        let now = self.asic.now();
+        self.references
+            .retain(|r| now.duration_since(r.measured) < REFERENCE_LIFETIME);
+        if let Some(index) = self.references.iter().position(|r| r.dpi == dpi) {
+            let reference = self.references.swap_remove(index);
+            self.pre_offset = false;
+            self.set_fe_codes(reference.codes.0, reference.codes.1)?;
+            let current = self.wait_for_lamp(LampCheck::Validate, || progress(4))?;
+            if current.is_some_and(|reading| reading.matches(&reference.lamp)) {
+                self.asic
+                    .trace
+                    .op(format_args!("RGB reference reused {dpi}"));
+                return Ok(reference);
+            }
+            self.asic
+                .trace
+                .op(format_args!("RGB reference drift {dpi}"));
+        }
+        let codes = self.search_frontend(false)?;
+        crate::check(progress(6))?;
+        self.lamp_off()?;
+        self.asic.sleep(Duration::from_millis(340));
+        let dark = self.dark_reference(w, codes)?;
+        self.lamp_on()?;
+        let Some(lamp) = self.wait_for_lamp(LampCheck::Relit, || progress(7))? else {
+            bail!("The scanner lamp did not stabilize.")
+        };
+        Ok(Reference {
+            dpi,
+            measured: self.asic.now(),
+            codes,
+            dark,
+            lamp,
+        })
+    }
+
+    // A cached setting gets one short validation window. If it is unstable,
+    // return None to start over with fresh gains rather than time out on it.
     fn wait_for_lamp(
         &mut self,
-        seconds: usize,
+        check: LampCheck,
         mut keep_going: impl FnMut() -> bool,
-    ) -> Result<()> {
-        let mut previous = 0.;
-        let mut stable = 0;
-        for _ in 0..seconds {
+    ) -> Result<Option<Reading>> {
+        let cold = check == LampCheck::Cold;
+        let deadline = self.asic.now() + Duration::from_secs(if cold { 60 } else { 20 });
+        let mut window = [[0.; 3]; 4];
+        let mut samples = 0;
+        loop {
             crate::check(keep_going())?;
-            self.asic.sleep(Duration::from_secs(1));
-            let means =
-                channel_means_chunky(&self.acquire_afe_strip(false)?, afe_strip_pixels(false));
-            let peak = means.into_iter().fold(0., f64::max);
-            stable = if peak > 10000. && (peak - previous).abs() < 0.02 * peak {
-                stable + 1
+            let delay = if cold {
+                1000
+            } else if samples == 0 {
+                400
             } else {
-                0
+                200
             };
-            if stable >= 3 {
-                return Ok(());
+            self.asic.sleep(Duration::from_millis(delay));
+            if self.asic.now() > deadline {
+                bail!("The scanner lamp did not stabilize.")
             }
-            previous = peak;
+            let strip = self.acquire_afe_strip(false)?;
+            let means = channel_means_chunky(&strip, afe_strip_pixels(false));
+            let black = optical_black_means(&strip);
+            self.asic
+                .trace
+                .op(format_args!("Lamp RGB {means:.0?} black {black:.0?}"));
+            window[samples % window.len()] = means;
+            samples += 1;
+            if samples >= window.len() {
+                if stable_lamp(&window) {
+                    return Ok(Some(Reading { means, black }));
+                }
+                if check == LampCheck::Validate {
+                    return Ok(None);
+                }
+            }
         }
-        bail!("The scanner lamp did not stabilize.")
     }
     /// Second lamp pulse train, once per boot, before the first strip.
     fn lamp_boot_sequence(&mut self) -> Result<()> {
@@ -452,6 +545,18 @@ impl<T: Transport> Device<T> {
             (value.round() as i32).clamp(-tables::AFE_OFFSET_MAX, tables::AFE_OFFSET_MAX)
         }))
     }
+}
+
+// Check the whole interval so gradual drift cannot pass as three small steps.
+fn stable_lamp(samples: &[[f64; 3]; 4]) -> bool {
+    samples
+        .iter()
+        .all(|s| s.iter().copied().fold(0., f64::max) > 10000.)
+        && (0..3).all(|c| {
+            let min = samples.iter().map(|s| s[c]).fold(f64::INFINITY, f64::min);
+            let max = samples.iter().map(|s| s[c]).fold(0., f64::max);
+            max - min < 0.02 * min
+        })
 }
 
 /// Rejects a white strip too dim, mostly clipped, or with dropped columns.
@@ -622,6 +727,107 @@ fn pack_shading_table(dark: &[Rgb], gain: &[Rgb], declared: usize) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::SimTransport;
+
+    #[test]
+    fn lamp_check_rejects_dim_and_slowly_drifting_channels() {
+        assert!(!stable_lamp(&[[9999.; 3]; 4]));
+        let mut window = [[30000., 40000., 50000.]; 4];
+        assert!(stable_lamp(&window));
+        for (i, sample) in window.iter_mut().enumerate() {
+            sample[0] += 300. * i as f64;
+        }
+        assert!(!stable_lamp(&window));
+    }
+
+    #[test]
+    fn dim_lamp_rejects_reuse_quickly_and_times_out_on_recalibration() {
+        let mut d = Device::new(SimTransport::default());
+        d.init().unwrap();
+        d.asic.usb.strip_byte = 0;
+        let start = d.asic.now();
+        assert!(
+            d.wait_for_lamp(LampCheck::Validate, || true)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(d.asic.now() - start, Duration::from_secs(1));
+        let start = d.asic.now();
+        assert!(matches!(
+            d.wait_for_lamp(LampCheck::Relit, || true),
+            Err(crate::Error::Device(_))
+        ));
+        assert!(d.asic.now() - start >= Duration::from_secs(20));
+        assert!(d.asic.usb.home);
+    }
+
+    #[test]
+    fn cold_start_still_takes_four_seconds_and_invalidates_references() {
+        let mut d = Device::new(SimTransport::default());
+        let mode = tables::Mode::new(600).unwrap();
+        d.init().unwrap();
+        d.calibrate(mode, false, &mut |_| true).unwrap();
+        assert_eq!(d.references.len(), 1);
+        d.asic.write(0x06, 0).unwrap();
+        d.init().unwrap();
+        assert!(d.references.is_empty());
+        let start = d.asic.now();
+        let mut samples = 0;
+        let result = d.calibrate(mode, false, &mut |p| {
+            samples += usize::from(p == 2);
+            p < 4
+        });
+        assert!(matches!(result, Err(crate::Error::Stopped)));
+        assert_eq!(samples, 4);
+        assert!(d.asic.now() - start >= Duration::from_secs(4));
+    }
+
+    #[test]
+    fn reuse_checks_black_and_rgb_and_does_not_extend_expiry() {
+        let mut d = Device::new(SimTransport::default());
+        let run = |d: &mut Device<SimTransport>, dpi, ir| {
+            d.init().unwrap();
+            let mut fresh = false;
+            d.calibrate(tables::Mode::new(dpi).unwrap(), ir, &mut |p| {
+                fresh |= p == 6;
+                true
+            })
+            .unwrap();
+            fresh
+        };
+        assert!(run(&mut d, 600, false));
+        let first = d.references[0].measured;
+        assert!(run(&mut d, 1200, false));
+        assert!(run(&mut d, 600, true));
+        assert!(!run(&mut d, 600, false));
+        assert_eq!(d.references.len(), 2);
+        assert_eq!(d.references.last().unwrap().measured, first);
+        d.references.last_mut().unwrap().lamp.black[1] += 129.;
+        assert!(run(&mut d, 600, false));
+        d.references.last_mut().unwrap().lamp.means[2] *= 1.03;
+        assert!(run(&mut d, 600, false));
+        d.asic.sleep(REFERENCE_LIFETIME);
+        assert!(run(&mut d, 600, false));
+        assert_eq!(d.references.len(), 1);
+    }
+
+    #[test]
+    fn cancelling_validation_skips_new_reference_and_image() {
+        let mut d = Device::new(SimTransport::default());
+        let mode = tables::Mode::new(600).unwrap();
+        d.init().unwrap();
+        d.calibrate(mode, false, &mut |_| true).unwrap();
+        d.init().unwrap();
+        let mut polls = 0;
+        let result = d.calibrate(mode, false, &mut |_| {
+            polls += 1;
+            polls < 3
+        });
+        assert!(matches!(result, Err(crate::Error::Stopped)));
+        assert!(d.references.is_empty());
+        assert!(d.asic.usb.home);
+        assert_eq!(d.asic.usb.image_bytes, 0);
+    }
 
     #[test]
     fn shading_size_matches_sane_1200_strip() {

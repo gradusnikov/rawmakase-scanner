@@ -18,6 +18,7 @@ const DATA_BYTE: u8 = 0x80;
 
 pub struct SimTransport {
     regs: HashMap<u16, u8>,
+    pub strip_byte: u8,
     pub home: bool,
     pub jammed: bool,
     pub stale_probe: bool,
@@ -37,6 +38,7 @@ impl Default for SimTransport {
         let regs = HashMap::from([(0x06, 0x18)]);
         Self {
             regs,
+            strip_byte: DATA_BYTE,
             home: true,
             jammed: false,
             stale_probe: false,
@@ -151,7 +153,14 @@ impl Transport for SimTransport {
                 return Ok(vec![]);
             }
         }
-        Ok(vec![DATA_BYTE; len])
+        Ok(vec![
+            if self.image {
+                DATA_BYTE
+            } else {
+                self.strip_byte
+            };
+            len
+        ])
     }
 
     fn bulk_out(&mut self, _data: &[u8]) -> Result<()> {
