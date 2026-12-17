@@ -4,11 +4,19 @@
 
 The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.2 or newer. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
 
-The local x86-64 build needs glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
+The x86-64 build targets glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
 
 ## First run
 
-From the extracted folder, run `./rawmakase-scanner --demo` for a synthetic frame. Leave library import off if you do not want demo images in your catalog.
+Download both files from the [Linux pre-release](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.2) and run these commands from the download folder.
+
+```sh
+sha256sum -c RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz.sha256
+tar -xzf RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz
+cd RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2
+```
+
+Run `./rawmakase-scanner --demo` for a synthetic frame. Leave library import off if you do not want demo images in your catalog.
 
 Power on the 8300i, connect it directly and close other scanning applications. Use a regular user account. Run this command first. It claims and releases the USB interface without sending scanner commands or moving the carriage.
 
@@ -40,7 +48,7 @@ Disconnect and reconnect the USB cable, then repeat the probe. In WSL or a VM th
 - TIFF, losslessly compressed TIFF and DNG use the same writers as Windows. RGB + IR runs a separate pass and embeds a full-size infrared plane. DNG infrared processing requires a compatible RAWmakase build.
 - To open a saved file, put `rawmakase` on PATH before first launch or use **Locate RAWmakase** to select its executable or AppImage.
 - For direct library import, install the included Linux `.rmext` in RAWmakase, enable **Plustek 8300i scans** under **Settings > Photo sources** for the current catalog and keep RAWmakase open. Select **Add to RAWmakase library** and verify the catalog name. Automatic conversion needs editor support for negative processing on source import. Both programs need access to the same user data directory and scan folder.
-- If the editor is unavailable the file stays in the destination folder. The Linux inbox has been tested with a simulated editor response. Import into a running Linux RAWmakase instance remains unverified.
+- If the editor is unavailable the file stays in the destination folder. On RAWmakase 0.13.1 the scanner extension imported the original negative. To convert it, choose Color or B&W and Auto in Develop.
 
 ## Hardware checks
 
@@ -52,7 +60,7 @@ On 2026-12-17 the app's USB probe succeeded as a regular user. A command-line te
 | Lossless RGB + IR TIFF at 3600 dpi | 5184 × 3600 in 60 s including compression. Both passes parked and RAWmakase's development decoder loaded 18,662,400 infrared samples. |
 | Monochrome DNG at 600 dpi | 864 × 600 in 16 s. RAWmakase 0.4.5 on Linux inspected and rendered it. |
 
-The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. The RAWmakase 0.4.5 CLI rejected the TIFF as an unknown RAW container. The desktop uses a separate reader for TIFF. The Linux GUI, live catalog handoff, hardware cancellation, other resolutions and DNG infrared remain unverified on this machine.
+The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. RAWmakase 0.13.1 on the desktop imported the TIFF and used the infrared plane for dust removal. The older 0.4.5 CLI rejected the TIFF as an unknown RAW container. Hardware cancellation, other resolutions and DNG infrared remain unverified on this machine.
 
 ## Build and tests
 
@@ -72,4 +80,4 @@ cargo rawmakase package --target linux-x86_64 --program target/release/scanner-s
 
 Offline tests simulate a two-pass scan, a jam, short transfers and cancellation. The 1200 and 7200 dpi setup tests compare selected registers to pyopticfilm fixtures. They cannot establish real motor timing, calibration or image quality.
 
-The Linux driver adapts [Candela](https://github.com/horlepiep/candela) and [pyopticfilm](https://github.com/jboneng/pyopticfilm). The driver is GPL-3.0-or-later. See `linux/opticfilm/NOTICE` and `linux/opticfilm/LICENSE` in the source tree. The Linux binaries are private test builds pending review before public distribution.
+RAWmakase Scanner is licensed under GPL-3.0-or-later. The Linux driver adapts [Candela](https://github.com/horlepiep/candela) and [pyopticfilm](https://github.com/jboneng/pyopticfilm). See `LICENSE` and `linux/opticfilm/NOTICE` in the source tree.

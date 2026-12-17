@@ -2,7 +2,9 @@
 
 Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
-**[Download v0.3.2 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
+**[Linux x86-64 · v0.4.0-alpha.2](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.2/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
+
+**[Windows x64 · v0.3.2](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
 
 ![RAWmakase Scanner showing the positive preview of a lifeguard tower on an LA beach with Invert negative and Auto Levels enabled](docs/preview.png)
 
@@ -10,7 +12,7 @@ Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose 
 
 ## Compatibility
 
-**[Linux alpha and setup instructions](linux/README.md)** · The experimental Rust USB driver has completed a 600 dpi preview, a 600 dpi monochrome DNG and a 3600 dpi RGB + IR TIFF on a physical 8300i. The download and steps below cover Windows.
+The [Linux alpha](linux/README.md) uses a native Rust USB driver. A physical 8300i completed a 600 dpi preview, a 600 dpi monochrome DNG and a 3600 dpi RGB + IR TIFF. The instructions below cover Windows.
 
 - **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
 - Keep the Plustek driver and QuickScan Plus installed. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
@@ -98,6 +100,10 @@ The 8300i produced a 600 dpi monochrome TIFF and 3600 dpi RGB DNG and RGB + IR T
 Start `rawmakase-scanner.exe --demo` or select **Demo** for a synthetic frame. **Save demo frame** writes a numbered `Demo-` file and uses the same RAWmakase handoff. Clear **Demo** to reconnect to hardware.
 
 Earlier hardware tests with the Windows app completed a real 600 dpi preview. The capture code wrote both RGB and RGB + IR files at 3600 dpi. RAWmakase’s decoder recognized the infrared plane in metadata and loaded 18,662,400 samples. The Windows SDK test used a mock host. A separate test used RAWmakase’s real catalog import code with a temporary catalog and verified duplicate handling. Automatic negative conversion on import and DNG infrared dust removal have not been verified together in an installed editor. Hardware cancellation and higher resolutions are also unverified.
+
+## License
+
+RAWmakase Scanner is free software under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later). It comes without warranty. The Linux USB driver adapts Candela and pyopticfilm. See the [driver credits](linux/opticfilm/NOTICE) and [RAWmakase SDK license](RAWmakase-SDK-LICENSE.txt). Third-party components retain their own licenses.
 
 ## Build
 
