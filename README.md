@@ -15,9 +15,19 @@ Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose 
 The [Linux alpha](linux/README.md) uses a native Rust USB driver. A physical 8300i completed a 600 dpi preview, a 600 dpi monochrome DNG and a 3600 dpi RGB + IR TIFF. The instructions below cover Windows.
 
 - **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
-- Keep the Plustek driver and QuickScan Plus installed. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
+- The Windows v0.3.2 download uses the Plustek driver and QuickScan Plus. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
 - RAWmakase is optional for saving files. Use **TIFF · 64-bit RGB + IR** for infrared dust removal with existing RAWmakase builds. [DNG infrared](https://github.com/pch/rawmakase/pull/1633) and [automatic inversion on import](https://github.com/pch/rawmakase/pull/1634) each need editor support.
 - This is an independent, unsigned pre-release. Try **Demo** to explore the controls without accessing the scanner.
+
+## Experimental Windows direct USB
+
+The Windows test build can use Microsoft's USBScan service to run the same Rust scan engine as Linux. Choose **Direct USB** to save that preference. When no preference has been saved, the app selects Direct USB if the Plustek ScanAPI DLL is absent. Start with `--usbscan` to bypass ScanAPI and WIA for one launch. A connection error in this mode leaves the scanner unavailable until you fix the problem or switch modes.
+
+Windows must already associate the 8300i with `usbscan.sys`. The app does not install or change a driver. On the test PC, Plustek's setup files supplied that association. A successful direct USB test on this system does not establish that Windows will configure a new scanner automatically. Keep your current driver installation in place.
+
+Close other scanning apps. Turn off **Demo**, confirm **8300i · Microsoft USBScan (alpha)** and try **Preview** at 600 dpi. Check that the full frame appears and the head returns home. Keep the holder still until the scanner parks. **Cancel scan**, **Esc** and closing the window all let the active pass finish before releasing the scanner.
+
+On one Windows 8300i the USBScan probe read the home and motor status and the user reported a working preview. High-resolution scans, infrared and cancellation still need physical testing on this Windows backend.
 
 ## Scan a frame
 

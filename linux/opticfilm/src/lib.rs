@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted for RAWmakase Scanner, 2026-12-17. See ../NOTICE for sources.
-//! Native Linux driver for the OpticFilm 8300i (07b3:181f).
+//! Native USB driver for the OpticFilm 8300i (07b3:181f).
 //! Derived from Candela and pyopticfilm. See NOTICE and LICENSE.
 mod asic;
 mod calibration;
@@ -21,7 +21,7 @@ use crate::{
     error::bail,
     regs::*,
     tables::Mode,
-    usb::{NusbTransport, Transport},
+    usb::{PlatformUsb, Transport},
 };
 pub use error::{Error, Result};
 use std::sync::Mutex;
@@ -35,9 +35,9 @@ pub struct Frame {
     pub infrared: Option<Vec<u16>>,
 }
 
-/// Claim and release the two bulk endpoints without sending commands.
+/// Verify exclusive USB access and bulk endpoints without moving the scanner.
 pub fn probe() -> Result<()> {
-    NusbTransport::open().map(drop)
+    PlatformUsb::open().map(drop)
 }
 
 /// The callback receives 0–99. Return false to cancel. Once positioned, we
@@ -46,10 +46,10 @@ pub fn probe() -> Result<()> {
 pub fn scan(dpi: u32, ir: bool, progress: impl FnMut(u32) -> bool) -> Result<Frame> {
     // The GUI opens a new USB handle on a worker thread for every frame.
     // Take ownership until both passes park. Any error drops all references.
-    static CACHE: Mutex<Option<(nusb::DeviceId, Vec<calibration::Reference>)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(usb::DeviceId, Vec<calibration::Reference>)>> = Mutex::new(None);
     let mode = Mode::new(dpi)?;
     let previous = CACHE.lock().unwrap().take();
-    let usb = NusbTransport::open()?;
+    let usb = PlatformUsb::open()?;
     let id = usb.id;
     let mut device = Device::new(usb);
     if std::env::var_os("RAWMAKASE_NO_CALIBRATION_CACHE").is_none()

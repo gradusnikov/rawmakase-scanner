@@ -82,6 +82,8 @@ struct App {
     preferences: Option<Preferences>,
     settings: Settings,
     demo: bool,
+    #[cfg(windows)]
+    usbscan: bool,
     device: Option<Capabilities>,
     work: Option<Work>,
     close_after_scan: bool,
@@ -96,9 +98,15 @@ struct App {
 
 impl App {
     fn new(settings: Settings, demo: bool) -> Self {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        let usbscan = settings.use_direct_usb(plustek::installed());
+        #[cfg(all(windows, not(target_arch = "x86_64")))]
+        let usbscan = settings.use_direct_usb(false);
         Self {
             preferences: None,
             demo: demo || settings.demo,
+            #[cfg(windows)]
+            usbscan,
             settings,
             device: None,
             work: None,
@@ -144,7 +152,13 @@ impl App {
         self.texture = None;
         self.last = None;
         let demo = self.demo;
+        #[cfg(windows)]
+        let usbscan = self.usbscan;
         self.start("Checking scanner".into(), move |_| {
+            #[cfg(windows)]
+            if usbscan && !demo {
+                return Ok(Event::Found(capture::probe_direct()?));
+            }
             Ok(Event::Found(capture::probe(demo)?))
         });
     }
@@ -296,8 +310,8 @@ impl App {
             Ok(Event::Found(device)) => {
                 self.status = if self.demo {
                     "Demo uses a test image. No USB access.".into()
-                } else if cfg!(target_os = "linux") {
-                    "Experimental Linux USB · Start with a preview.".into()
+                } else if device.direct_usb() {
+                    "Experimental USB · Start with a preview.".into()
                 } else if !device.depths.contains(&48) {
                     "Ready · WIA offers 24-bit RGB only.".into()
                 } else {
@@ -338,6 +352,16 @@ impl App {
             ui.horizontal(|ui| {
                 let switch = ui.checkbox(&mut self.demo, "Demo").changed();
                 if switch { self.settings.demo = self.demo; }
+                #[cfg(windows)]
+                let switch = {
+                    let changed = ui.add_enabled(!self.demo, egui::Checkbox::new(&mut self.usbscan, "Direct USB"))
+                        .on_hover_text("Use Microsoft USBScan without Plustek ScanAPI or WIA. This choice is saved.")
+                        .changed();
+                    if changed {
+                        self.settings.windows_direct_usb = Some(self.usbscan);
+                    }
+                    changed || switch
+                };
                 if ui.button("Refresh").clicked() || switch {
                     self.detect();
                 }
@@ -535,7 +559,11 @@ impl App {
                                 if work.progress.cancel.load(Ordering::Relaxed) {
                                     let message = if pct == 100 {
                                         "Discarding frame…".to_owned()
-                                    } else if cfg!(target_os = "linux") && !self.demo {
+                                    } else if self
+                                        .device
+                                        .as_ref()
+                                        .is_some_and(Capabilities::direct_usb)
+                                    {
                                         format!("Waiting for scanner to return home · {pct}%")
                                     } else {
                                         "Stopping scan…".to_owned()
@@ -710,6 +738,10 @@ fn main() -> eframe::Result {
     }
     let prefs = Preferences::open(settings_path());
     let mut app = App::new(prefs.settings(), std::env::args_os().any(|a| a == "--demo"));
+    #[cfg(windows)]
+    {
+        app.usbscan |= std::env::args_os().any(|a| a == "--usbscan");
+    }
     app.preferences = Some(prefs);
     app.detect();
     let viewport = egui::ViewportBuilder::default()

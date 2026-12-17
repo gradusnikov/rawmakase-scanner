@@ -22,6 +22,8 @@ pub struct Settings {
     pub compress_tiff: bool,
     pub preview: preview::View,
     pub demo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_direct_usb: Option<bool>,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             compress_tiff: false,
             preview: Default::default(),
             demo: false,
+            windows_direct_usb: None,
         }
     }
 }
@@ -71,6 +74,11 @@ pub fn settings_path() -> Option<PathBuf> {
 }
 
 impl Settings {
+    #[cfg(any(windows, test))]
+    pub fn use_direct_usb(&self, scanapi_installed: bool) -> bool {
+        self.windows_direct_usb.unwrap_or(!scanapi_installed)
+    }
+
     // A temporary WIA fallback must not replace the preferred ScanAPI mode.
     pub fn mode(&self, device: Option<&Capabilities>) -> (Format, u32, u32) {
         let Some(device) = device else {
@@ -232,6 +240,7 @@ mod tests {
             bits: 48,
             format: Format::DngIr,
             demo: true,
+            windows_direct_usb: Some(true),
             auto_open: false,
             add_to_library: true,
             auto_negative: true,
@@ -256,6 +265,20 @@ mod tests {
         device.resolutions.push(7200);
         assert_eq!(restored.mode(Some(&device)), (Format::DngIr, 48, 7200));
         Ok(())
+    }
+
+    #[test]
+    fn windows_transport_respects_existing_installs_and_explicit_choices() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.use_direct_usb(false));
+        assert!(!settings.use_direct_usb(true));
+        for choice in [true, false] {
+            settings.windows_direct_usb = Some(choice);
+            let saved = serde_json::to_string(&settings).unwrap();
+            let restored: Settings = serde_json::from_str(&saved).unwrap();
+            assert_eq!(restored.use_direct_usb(true), choice);
+            assert_eq!(restored.use_direct_usb(false), choice);
+        }
     }
 
     #[test]

@@ -41,5 +41,5 @@ egui_kittest = { git = "https://github.com/pch/egui", rev = "9271ddc91953e8973df
 members = ["linux/opticfilm"]
 default-members = ["."]
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 opticfilm8300 = { path = "linux/opticfilm" }

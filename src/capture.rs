@@ -40,8 +40,8 @@ impl Format {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Backend {
     Demo,
-    #[cfg(target_os = "linux")]
-    LinuxUsb,
+    #[cfg(any(windows, target_os = "linux"))]
+    DirectUsb,
     #[cfg(windows)]
     Wia,
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -58,6 +58,15 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    pub fn direct_usb(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.backend == Backend::DirectUsb
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        false
+    }
+
     pub fn supports(&self, format: Format, bits: u32) -> bool {
         if format.dng() {
             #[cfg(windows)]
@@ -147,22 +156,30 @@ pub fn probe(demo: bool) -> Result<Capabilities> {
     #[cfg(windows)]
     return crate::wia::probe();
     #[cfg(target_os = "linux")]
-    {
-        opticfilm8300::probe()?;
-        Ok(Capabilities {
-            backend: Backend::LinuxUsb,
-            infrared: true,
-            name: "8300i · Linux USB (alpha)".into(),
-            resolutions: opticfilm8300::RESOLUTIONS.to_vec(),
-            depths: vec![48, 16],
-        })
-    }
+    return probe_direct();
     #[cfg(not(any(windows, target_os = "linux")))]
     anyhow::bail!("Hardware capture requires Windows or Linux. Select Demo to test the workflow.")
 }
 
-#[cfg(target_os = "linux")]
-fn linux_image(frame: opticfilm8300::Frame, bits: u32) -> Result<DynamicImage> {
+#[cfg(any(windows, target_os = "linux"))]
+pub fn probe_direct() -> Result<Capabilities> {
+    opticfilm8300::probe()?;
+    Ok(Capabilities {
+        backend: Backend::DirectUsb,
+        infrared: true,
+        name: if cfg!(windows) {
+            "8300i · Microsoft USBScan (alpha)"
+        } else {
+            "8300i · Linux USB (alpha)"
+        }
+        .into(),
+        resolutions: opticfilm8300::RESOLUTIONS.to_vec(),
+        depths: vec![48, 16],
+    })
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn direct_image(frame: opticfilm8300::Frame, bits: u32) -> Result<DynamicImage> {
     let rgb = ImageBuffer::<Rgb<u16>, _>::from_raw(frame.width, frame.height, frame.rgb)
         .context("Incomplete 8300i RGB data")?;
     let image = DynamicImage::ImageRgb16(rgb);
@@ -194,8 +211,8 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
             },
             None::<Vec<u16>>,
         ),
-        #[cfg(target_os = "linux")]
-        Backend::LinuxUsb => {
+        #[cfg(any(windows, target_os = "linux"))]
+        Backend::DirectUsb => {
             let want_ir = output.as_ref().is_some_and(|(_, format)| format.infrared());
             ensure!(
                 matches!(job.bits, 16 | 48) && (!want_ir || job.bits == 48),
@@ -216,7 +233,7 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
             } else {
                 linear_profile()?
             };
-            (linux_image(raw, job.bits)?, Some(profile), ir)
+            (direct_image(raw, job.bits)?, Some(profile), ir)
         }
         #[cfg(all(windows, target_arch = "x86_64"))]
         Backend::Plustek => {
@@ -247,8 +264,8 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
     let small = frame.thumbnail(size.0.min(1400), size.1.min(1000));
     let linear = match job.backend {
         Backend::Demo => job.bits != 24,
-        #[cfg(target_os = "linux")]
-        Backend::LinuxUsb => true,
+        #[cfg(any(windows, target_os = "linux"))]
+        Backend::DirectUsb => true,
         #[cfg(all(windows, target_arch = "x86_64"))]
         Backend::Plustek => true,
         #[cfg(windows)]
@@ -484,9 +501,9 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn linux_rgb_and_gray_preserve_linear_samples() -> Result<()> {
+    fn direct_rgb_and_gray_preserve_linear_samples() -> Result<()> {
         let frame = || opticfilm8300::Frame {
             width: 2,
             height: 1,
@@ -494,11 +511,11 @@ mod tests {
             infrared: None,
         };
         assert_eq!(
-            linux_image(frame(), 48)?.into_rgb16().into_raw(),
+            direct_image(frame(), 48)?.into_rgb16().into_raw(),
             frame().rgb
         );
         assert_eq!(
-            linux_image(frame(), 16)?.into_luma16().into_raw(),
+            direct_image(frame(), 16)?.into_luma16().into_raw(),
             [77, 65534]
         );
         Ok(())
