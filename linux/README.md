@@ -1,8 +1,10 @@
 # RAWmakase Scanner for Linux
 
-**0.4.0-alpha.3 · OpticFilm 8300i only · USB 07b3:181f**
+**0.4.0-alpha.5 · OpticFilm 8300i only · USB 07b3:181f**
 
-Alpha.3 adds faster calibration on a warm scanner. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
+Choose **Fast** for a single pass, **Quality** for two passes with film-aware analog gain or **Archive** for an additional 4× exposure at 1200 or 3600 dpi. Infrared adds a separate pass. Keep the holder still until all passes finish. Previews always use Fast. The new multi-pass modes have been tested on hardware under Windows and still need physical testing on Linux.
+
+The scanner uses faster calibration on a warm start. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
 
 The app can reuse RGB gain, offset and dark measurements for up to three minutes at the same resolution and USB address. Each reuse requires a fresh lamp and optical black check. The app always measures a fresh white strip and calibrates infrared separately. A cold start, failed scan or cancellation discards the saved measurements. They stay in memory only. Launch with `RAWMAKASE_NO_CALIBRATION_CACHE=1 ./rawmakase-scanner` to measure the dark strip every time.
 
@@ -12,18 +14,18 @@ The x86-64 build targets glibc 2.39 or newer, a Wayland or X11 desktop and OpenG
 
 ## Cancelling a scan
 
-Use **Cancel scan** in the bottom bar or press **Esc**. Closing the window also cancels the scan and closes the app once the scanner returns home. Keep the holder still until the scan stops. The driver finishes reading the active pass, discards the frame and skips any remaining infrared pass. This can take most of a pass at high resolution. A parking error leaves the window open with recovery instructions.
+Use **Cancel scan** in the bottom bar or press **Esc**. Closing the window also cancels the scan and closes the app once the scanner returns home. Keep the holder still until the scan stops. The driver finishes reading the active pass, discards the frame and skips all remaining passes. This can take most of a pass at high resolution. A parking error leaves the window open with recovery instructions.
 
 On the older alpha.2 build, allow a scan to finish before quitting. Interrupting a pass in that version can leave the carriage away from home. If the motor is idle and the app reports a parking failure, power-cycle the scanner before trying again.
 
 ## First run
 
-Download both files from the [Linux pre-release](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.3) and run these commands from the download folder.
+Download both files from the [Linux pre-release](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.5) and run these commands from the download folder.
 
 ```sh
-sha256sum -c RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz.sha256
-tar -xzf RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz
-cd RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3
+sha256sum -c RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.5.tar.gz.sha256
+tar -xzf RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.5.tar.gz
+cd RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.5
 ```
 
 Run `./rawmakase-scanner --demo` for a synthetic frame. Leave library import off if you do not want demo images in your catalog.

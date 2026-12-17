@@ -2,9 +2,9 @@
 
 Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
-**[Linux x86-64 · v0.4.0-alpha.3](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.3/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
+**[Linux x86-64 · v0.4.0-alpha.5](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.5/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.5.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
 
-**[Windows x64 · v0.4.0-alpha.4](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.4/RAWmakase-Scanner-win64-0.4.0-alpha.4.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.4) · [Build from source](#build)
+**[Windows x64 · v0.4.0-alpha.5](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.5/RAWmakase-Scanner-win64-0.4.0-alpha.5.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.5) · [Build from source](#build)
 
 ![RAWmakase Scanner showing the positive preview of a lifeguard tower on an LA beach with Invert negative and Auto Levels enabled](docs/preview.png)
 
@@ -25,7 +25,7 @@ Windows must associate the 8300i with `usbscan.sys`. This release does not insta
 
 **Direct USB** is selected on first launch, even when ScanAPI is installed. Clear the checkbox to use the optional Plustek ScanAPI or WIA compatibility path. The app remembers your choice. Start with `--usbscan` to force Direct USB for one launch. If Direct USB fails, the app displays the error and lets you switch modes.
 
-One 8300i on Windows completed a 600 dpi preview and a 1200 dpi Archive scan through USBScan. A separate status check confirmed the head was parked and the motor off. Archive at 3600 dpi, infrared and cancellation still need physical testing on Windows.
+On Windows, one 8300i using USBScan completed a 600 dpi preview, a 1200 dpi Archive scan and a 3600 dpi Archive TIFF with infrared. A separate status check after the 1200 dpi scan confirmed the head was parked and the motor off. Cancellation still needs physical testing on Windows.
 
 ## Scan a frame
 
