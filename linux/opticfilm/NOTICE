@@ -1,0 +1,52 @@
+# Notices
+
+## SANE genesys
+
+Register tables, motor profiles, and scan command-set logic for OpticFilm
+models other than the 8200i SE are derived from the SANE `genesys` backend:
+
+  https://gitlab.com/sane-project/backends
+  path: backend/genesys/
+
+That code is licensed under the GNU General Public License version 2 or later.
+pyopticfilm is GPL-3.0-or-later; combining the derived tables and command-set
+ports is compatible with GPL-3.0-or-later.
+
+Primary SANE sources referenced by this project:
+
+- `tables_sensor.cpp` — per-model CCD sensor / DPISET / stagger / exposure
+- `tables_devices.cpp` / `tables_gpo.cpp` / `tables_motor.cpp` — device identity, GPIO, motor
+- `gl846.cpp` — GL845 OpticFilm scan setup (8200i, 8100, 7400 v2, 7600i v2)
+- `gl843.cpp` — GL843 OpticFilm scan setup (7200i, 7300, 7400 v1, 7500i, 7600i v1)
+- `gl842.cpp` — GL842 OpticFilm scan setup (7200)
+- `low.h` / `scanner_interface_usb.cpp` — USB vendor requests and bulk framing
+
+## OpticFilm 8200i SE (GL128)
+
+The 8200i SE protocol is **not** from SANE (genesys has no GL128 command set).
+It was reconstructed from USB captures of the Windows / SilverFast driver; see
+`docs/sane-opticfilm.md` and the capture notes under `captures/8200i-se/` when
+present.
+
+## RAWmakase Scanner Linux driver
+
+The notices above are retained from pyopticfilm. The 8300i driver here
+uses only GL128. The Rust crate in this directory is GPL-3.0-or-later.
+See LICENSE for the complete text.
+
+Adapted on 2026-12-17 from these GPL-3.0-or-later projects
+
+- horlepiep, Candela, crates/opticfilm
+  https://github.com/horlepiep/candela/tree/5e823c41b2688c005b100bab6ffe2f8bce63b513/crates/opticfilm
+  Rust USB transport, ASIC register and memory access, device control,
+  calibration and shading, error types, register definitions, test
+  transport, tracing and data structures. Changed for the 8300i only.
+- jboneng, pyopticfilm
+  https://github.com/jboneng/pyopticfilm/tree/ef05583128f33fe920f61a69ca4d309e9993bb1e
+  GL128 scan sequencing, model-specific tables, clocks, motor ramps,
+  calibration and pixel reconstruction adapted to Rust. The two setup
+  JSON files in fixtures are unmodified references from
+  tests/traces/python/8300i_se at this revision.
+
+The local driver restricts USB matching, resolutions and carriage travel,
+integrates progress and cancellation, and adds offline driver tests.

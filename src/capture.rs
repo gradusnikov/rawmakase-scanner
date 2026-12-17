@@ -40,6 +40,8 @@ impl Format {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Backend {
     Demo,
+    #[cfg(target_os = "linux")]
+    LinuxUsb,
     #[cfg(windows)]
     Wia,
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -133,8 +135,31 @@ pub fn probe(demo: bool) -> Result<Capabilities> {
     }
     #[cfg(windows)]
     return crate::wia::probe();
-    #[cfg(not(windows))]
-    anyhow::bail!("Hardware capture requires Windows. Select Demo to test the workflow.")
+    #[cfg(target_os = "linux")]
+    {
+        opticfilm8300::probe()?;
+        Ok(Capabilities {
+            backend: Backend::LinuxUsb,
+            infrared: true,
+            name: "8300i · Linux USB (alpha)".into(),
+            resolutions: opticfilm8300::RESOLUTIONS.to_vec(),
+            depths: vec![48, 16],
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    anyhow::bail!("Hardware capture requires Windows or Linux. Select Demo to test the workflow.")
+}
+
+#[cfg(target_os = "linux")]
+fn linux_image(frame: opticfilm8300::Frame, bits: u32) -> Result<DynamicImage> {
+    let rgb = ImageBuffer::<Rgb<u16>, _>::from_raw(frame.width, frame.height, frame.rgb)
+        .context("Incomplete 8300i RGB data")?;
+    let image = DynamicImage::ImageRgb16(rgb);
+    Ok(if bits == 16 {
+        DynamicImage::ImageLuma16(image.into_luma16())
+    } else {
+        image
+    })
 }
 
 pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame> {
@@ -158,6 +183,26 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
             },
             None::<Vec<u16>>,
         ),
+        #[cfg(target_os = "linux")]
+        Backend::LinuxUsb => {
+            let want_ir = output.as_ref().is_some_and(|(_, format)| format.infrared());
+            ensure!(
+                matches!(job.bits, 16 | 48) && (!want_ir || job.bits == 48),
+                "Choose 48-bit RGB for infrared or 16-bit grayscale without infrared."
+            );
+            let mut raw = opticfilm8300::scan(job.dpi, want_ir, |percent| {
+                progress.percent.store(percent.min(99), Ordering::Relaxed);
+                progress.check().is_ok()
+            })?;
+            let ir = raw.infrared.take();
+            ensure!(!want_ir || ir.is_some(), "Missing infrared pass");
+            let profile = if job.bits == 16 {
+                gray_profile()?
+            } else {
+                linear_profile()?
+            };
+            (linux_image(raw, job.bits)?, Some(profile), ir)
+        }
         #[cfg(all(windows, target_arch = "x86_64"))]
         Backend::Plustek => {
             let want_ir = output.as_ref().is_some_and(|(_, format)| format.infrared());
@@ -187,6 +232,8 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
     let small = frame.thumbnail(size.0.min(1400), size.1.min(1000));
     let linear = match job.backend {
         Backend::Demo => job.bits != 24,
+        #[cfg(target_os = "linux")]
+        Backend::LinuxUsb => true,
         #[cfg(all(windows, target_arch = "x86_64"))]
         Backend::Plustek => true,
         #[cfg(windows)]
@@ -420,6 +467,26 @@ fn demo_frame(job: &Job) -> DynamicImage {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_rgb_and_gray_preserve_linear_samples() -> Result<()> {
+        let frame = || opticfilm8300::Frame {
+            width: 2,
+            height: 1,
+            rgb: vec![77, 77, 77, 65534, 65534, 65534],
+            infrared: None,
+        };
+        assert_eq!(
+            linux_image(frame(), 48)?.into_rgb16().into_raw(),
+            frame().rgb
+        );
+        assert_eq!(
+            linux_image(frame(), 16)?.into_luma16().into_raw(),
+            [77, 65534]
+        );
+        Ok(())
+    }
 
     fn demo(dir: &Path) -> Job {
         Job {

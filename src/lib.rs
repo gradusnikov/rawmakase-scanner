@@ -263,6 +263,59 @@ pub fn serve() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn library_inbox_tracks_the_live_catalog() -> Result<()> {
+    use rawmakase_extension::protocol::method::ReportedPhoto;
+    let base = tempfile::tempdir()?;
+    let path = base.path().join("Frame 0123.dng");
+    fs::write(&path, b"complete")?;
+    let mut source = ScannerSource {
+        base: base.path().to_owned(),
+        running: None,
+    };
+    let expected = path.clone();
+    source.listen(
+        SourceStarted {
+            source: "scanner".into(),
+            scope: 42,
+            catalog: "Test".into(),
+        },
+        move |report, film| {
+            assert_eq!(report.scope, 42);
+            assert_eq!(report.files, std::slice::from_ref(&expected));
+            assert_eq!(film, Some(Negative::Bw));
+            Ok((
+                Reported {
+                    added: 1,
+                    photos: vec![ReportedPhoto {
+                        path: expected.clone(),
+                        photo: 12,
+                    }],
+                    refused: Vec::new(),
+                },
+                Some(1),
+            ))
+        },
+    )?;
+    let link = Library::find(base.path())?;
+    assert_eq!(link.catalog, "Test");
+    assert_eq!(
+        link.add(&path, true, Some(Negative::Bw))?,
+        Receipt::Negative {
+            photo: 12,
+            converting: Some(1)
+        }
+    );
+    source.stop(42);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Library::find(base.path()).is_ok() {
+        ensure!(Instant::now() < deadline, "source did not stop");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(link.add(&path, true, None).is_err());
+    Ok(())
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 # <img src="assets/scanner.png" width="48" height="48" alt="" align="middle"> RAWmakase Scanner
 
-Scan 35 mm film on Windows with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
+Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
 **[Download v0.3.2 for Windows x64](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
 
@@ -10,7 +10,9 @@ Scan 35 mm film on Windows with the **Plustek OpticFilm 8300i**. Preview the fra
 
 ## Compatibility
 
-- **Windows x64 and OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
+**[Linux alpha and setup instructions](linux/README.md)** · Native Rust USB support for the 8300i is experimental and awaits physical testing. The download and steps below cover Windows.
+
+- **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
 - Keep the Plustek driver and QuickScan Plus installed. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
 - RAWmakase is optional for saving files. Use **TIFF · 64-bit RGB + IR** for infrared dust removal with existing RAWmakase builds. [DNG infrared](https://github.com/pch/rawmakase/pull/1633) and [automatic inversion on import](https://github.com/pch/rawmakase/pull/1634) each need editor support.
 - This is an independent, unsigned pre-release. Try **Demo** to explore the controls without accessing the scanner.
@@ -89,7 +91,7 @@ Native capture uses the positive film source for both slides and negatives, requ
 
 If ScanAPI is unavailable, the app tries Windows Image Acquisition (WIA) for the 8300i, including `Film Scanner(A2K)` and USB ID `07B3:181F`. WIA choices depend on the driver and may be limited to 24-bit RGB. The app checks the received depth and retains an embedded ICC profile if present. On the tested PC WIA fails at initialization with `0x80070057`. If you see that error, check the Plustek installation, USB and power, close scanning apps and select **Refresh**.
 
-## Trial and verification
+## Windows trial and verification
 
 The 8300i produced a 600 dpi monochrome TIFF and 3600 dpi RGB DNG and RGB + IR TIFF files. Tests with synthetic frames verified monochrome and RGB DNG rendering. A development build of the RAWmakase decoder with scanner DNG support read all 17,915,904 infrared values from both a 5184 × 3456 DNG and a losslessly compressed TIFF. The scanner’s import requests were checked against both the existing and proposed extension protocols.
 

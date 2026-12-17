@@ -1,0 +1,2 @@
+# Plustek OpticFilm 8300i. Grant the user at the active local seat USB access.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="07b3", ATTR{idProduct}=="181f", TAG+="uaccess"

@@ -31,6 +31,14 @@ impl Default for Settings {
             .as_ref()
             .map(|d| d.picture_dir().unwrap_or(d.home_dir()).to_owned())
             .unwrap_or_else(|| PathBuf::from("Pictures"));
+        #[cfg(target_os = "linux")]
+        let editor = std::env::var_os("PATH")
+            .iter()
+            .flat_map(std::env::split_paths)
+            .map(|dir| dir.join("rawmakase"))
+            .find(|path| path.is_absolute() && path.is_file())
+            .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
         let editor = ["LOCALAPPDATA", "ProgramFiles"]
             .into_iter()
             .filter_map(std::env::var_os)

@@ -1,0 +1,63 @@
+# RAWmakase Scanner for Linux
+
+**0.4.0-alpha.1 · OpticFilm 8300i only · USB 07b3:181f**
+
+This experimental driver has passed offline tests. It has never operated a physical scanner here. Keep the Windows setup available until you have compared a preview, a full scan and an infrared pass. Avoid testing with irreplaceable film.
+
+The local x86-64 build needs glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
+
+## First run
+
+From the extracted folder, run `./rawmakase-scanner --demo` for a synthetic frame. Leave library import off if you do not want demo images in your catalog.
+
+Power on the 8300i, connect it directly and close other scanning applications. Use a regular user account. Run this command first. It claims and releases the USB interface without sending scanner commands or moving the carriage.
+
+```sh
+./rawmakase-scanner --probe
+```
+
+If access is denied on a systemd desktop, install the included udev rule. It grants the active local user access to this USB model only. These commands are optional and require administrator access.
+
+```sh
+sudo install -m 0644 70-rawmakase-scanner.rules /etc/udev/rules.d/70-rawmakase-scanner.rules
+sudo udevadm control --reload-rules
+```
+
+Disconnect and reconnect the USB cable, then repeat the probe. In WSL or a VM the scanner must first be attached to the guest via USB passthrough. A native Linux boot is preferable for testing scan timing. Connect only one 8300i.
+
+## First physical test
+
+1. Run `./rawmakase-scanner` from the extracted directory. Turn off **Demo** if it was saved in settings. Check for **8300i · Linux USB (alpha)**.
+2. Insert a test frame, choose **48-bit RGB** and click **Preview**. Watch the carriage and listen for unusual noise. If it stalls or grinds, turn off the scanner immediately. Wait for it to park before moving the holder. A preview should return an 864 × 600 image without saving a file.
+3. Check orientation, crop, color fringing and brightness against a known scan. **Invert negative** and **Auto Levels** affect only the preview.
+4. Save a 600 dpi RGB TIFF, then try 3600 dpi, which should produce 5184 × 3600. Try RGB + IR only after a normal scan parks correctly. Keep the holder still through both passes. Check dust alignment before relying on the infrared channel.
+5. On a timeout or unknown carriage position, power-cycle the unit before retrying. To keep a diagnostic log, run `RAWMAKASE_USB_TRACE=1 ./rawmakase-scanner 2>scanner.log`. Review the log for local paths before sharing it.
+
+## Capture and RAWmakase
+
+- The driver offers full frames at 600, 1200, 2400, 3600 and 7200 dpi. At 2400 dpi correction for the staggered sensor leaves 2399 usable rows. A 7200 dpi scan needs substantial memory, particularly with infrared.
+- RGB records 16 bits per channel. Monochrome converts a linear RGB capture to a single 16-bit luminance channel. Scanner color response and infrared registration still need measurement.
+- TIFF, losslessly compressed TIFF and DNG use the same writers as Windows. RGB + IR runs a separate pass and embeds a full-size infrared plane. DNG infrared processing requires a compatible RAWmakase build.
+- To open a saved file, put `rawmakase` on PATH before first launch or use **Locate RAWmakase** to select its executable or AppImage.
+- For direct library import, install the included Linux `.rmext` in RAWmakase, enable **Plustek 8300i scans** under **Settings > Photo sources** for the current catalog and keep RAWmakase open. Select **Add to RAWmakase library** and verify the catalog name. Automatic conversion needs editor support for negative processing on source import. Both programs need access to the same user data directory and scan folder.
+- If the editor is unavailable the file stays in the destination folder. The Linux inbox has been tested with a simulated editor response. Import into a running Linux RAWmakase instance remains unverified.
+
+## Build and tests
+
+From the repository root (the archive includes it under `source/`), use a current stable Rust toolchain, a C compiler and standard Linux development tools.
+
+```sh
+cargo test --locked --workspace
+cargo build --release --locked --bins
+target/release/rawmakase-scanner --probe
+```
+
+The optional extension packager is RAWmakase’s `cargo-rawmakase`. On x86-64 Linux, run the following command after building.
+
+```sh
+cargo rawmakase package --target linux-x86_64 --program target/release/scanner-source --include RAWmakase-SDK-LICENSE.txt
+```
+
+Offline tests simulate a two-pass scan, a jam, short transfers and cancellation. The 1200 and 7200 dpi setup tests compare selected registers to pyopticfilm fixtures. They cannot establish real motor timing, calibration or image quality.
+
+The Linux driver adapts [Candela](https://github.com/horlepiep/candela) and [pyopticfilm](https://github.com/jboneng/pyopticfilm). The driver is GPL-3.0-or-later. See `linux/opticfilm/NOTICE` and `linux/opticfilm/LICENSE` in the source tree. This is a private test build pending a licensing review before public distribution.

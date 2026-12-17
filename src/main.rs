@@ -50,6 +50,13 @@ use std::time::Duration;
 const ACCENT: Color32 = Color32::from_rgb(255, 180, 103);
 const MUTED: Color32 = Color32::from_rgb(168, 175, 184);
 
+fn editor_dialog() -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().set_title("Choose RAWmakase");
+    #[cfg(windows)]
+    let dialog = dialog.add_filter("RAWmakase", &["exe"]);
+    dialog
+}
+
 fn open_editor(exe: &Path, path: &Path) -> Result<()> {
     anyhow::ensure!(exe.is_file(), "Choose the RAWmakase executable.");
     std::process::Command::new(exe)
@@ -253,6 +260,8 @@ impl App {
             Ok(Event::Found(device)) => {
                 self.status = if self.demo {
                     "Demo uses a test image. No USB access.".into()
+                } else if cfg!(target_os = "linux") {
+                    "Experimental Linux USB · Start with a preview.".into()
                 } else if !device.depths.contains(&48) {
                     "Ready · WIA offers 24-bit RGB only.".into()
                 } else {
@@ -391,10 +400,7 @@ impl App {
                     .link(label)
                     .on_hover_text(s.editor.display().to_string())
                     .clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .set_title("Choose RAWmakase")
-                        .add_filter("RAWmakase", &["exe"])
-                        .pick_file()
+                    && let Some(path) = editor_dialog().pick_file()
                 {
                     s.editor = path;
                 }
@@ -638,6 +644,17 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().any(|a| a == "--probe") {
+        match capture::probe(false) {
+            Ok(device) => println!("{} · USB access OK. No scan started.", device.name),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     let prefs = Preferences::open(settings_path());
     let mut app = App::new(prefs.settings(), std::env::args_os().any(|a| a == "--demo"));
     app.preferences = Some(prefs);
