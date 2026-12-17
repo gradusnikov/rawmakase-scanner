@@ -7,6 +7,7 @@ mod calibration;
 mod device;
 mod error;
 mod image;
+mod merge;
 mod motion;
 mod registers;
 mod regs;
@@ -28,6 +29,24 @@ use std::sync::Mutex;
 use std::time::Duration;
 pub use tables::RESOLUTIONS;
 
+pub use merge::MergeReport;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScanMode {
+    #[default]
+    Fast,
+    Quality,
+    Archive,
+}
+
+#[derive(Debug, Default)]
+pub struct ScanReport {
+    pub normal_codes: [u16; 3],
+    pub second_codes: Option<[u16; 3]>,
+    pub repeat: Option<MergeReport>,
+    pub long: Option<MergeReport>,
+}
+
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -44,8 +63,20 @@ pub fn probe() -> Result<()> {
 /// finish reading the active pass to allow automatic return, reporting
 /// progress until parking. A cancelled RGB pass never starts infrared.
 pub fn scan(dpi: u32, ir: bool, progress: impl FnMut(u32) -> bool) -> Result<Frame> {
+    scan_with_quality(dpi, ir, ScanMode::Fast, progress).map(|(frame, _)| frame)
+}
+
+/// Acquire one frame and report which aligned samples contributed. Fast uses
+/// a single visible pass. Quality adds a film-metered pass. Archive also
+/// adds a longer exposure. The optional infrared read is always unmodified.
+pub fn scan_with_quality(
+    dpi: u32,
+    ir: bool,
+    quality: ScanMode,
+    progress: impl FnMut(u32) -> bool,
+) -> Result<(Frame, ScanReport)> {
     // The GUI opens a new USB handle on a worker thread for every frame.
-    // Take ownership until both passes park. Any error drops all references.
+    // Take ownership until all passes park. Any error drops all references.
     static CACHE: Mutex<Option<(usb::DeviceId, Vec<calibration::Reference>)>> = Mutex::new(None);
     let mode = Mode::new(dpi)?;
     let previous = CACHE.lock().unwrap().take();
@@ -64,7 +95,7 @@ pub fn scan(dpi: u32, ir: bool, progress: impl FnMut(u32) -> bool) -> Result<Fra
     if !device.asic.is_usb2()? {
         bail!("Scanner reports USB 1.1. Check the USB connection.")
     }
-    let frame = device.capture(mode, ir, progress)?;
+    let frame = device.capture_with_quality(mode, ir, quality, progress)?;
     *CACHE.lock().unwrap() = Some((id, device.references));
     Ok(frame)
 }
@@ -77,49 +108,102 @@ fn check(keep_going: bool) -> Result<()> {
 }
 
 impl<T: Transport> Device<T> {
+    #[cfg(test)]
     fn capture(
         &mut self,
         mode: Mode,
         ir: bool,
-        mut progress: impl FnMut(u32) -> bool,
+        progress: impl FnMut(u32) -> bool,
     ) -> Result<Frame> {
-        let mut pass = |infrared: bool, start: u32, end: u32| {
-            check(progress(start))?;
-            self.require_home()?;
-            let result = self.pass(mode, infrared, |p| {
-                progress(start + p * (end - start) / 100)
-            });
-            if result.is_err() {
-                // Disarm if discovery, calibration or a feed failed before
-                // automatic parking was armed. Never attempt a blind seek.
-                let _ = self.asic.write(REG_01, 0x22);
-                let _ = self.asic.write(REG_02, 0);
-            }
-            let closed = self.close();
-            let samples = result?;
-            closed?;
-            Ok::<_, Error>(samples)
+        self.capture_with_quality(mode, ir, ScanMode::Fast, progress)
+            .map(|(frame, _)| frame)
+    }
+
+    fn capture_with_quality(
+        &mut self,
+        mode: Mode,
+        ir: bool,
+        quality: ScanMode,
+        mut progress: impl FnMut(u32) -> bool,
+    ) -> Result<(Frame, ScanReport)> {
+        let long = (quality == ScanMode::Archive)
+            .then(|| mode.long())
+            .transpose()?;
+        let repeat = quality != ScanMode::Fast;
+        let units = 1 + u32::from(ir) + u32::from(repeat) + 4 * u32::from(long.is_some());
+        let mut done = 0;
+        let mut pass =
+            |image: Mode, infrared: bool, boost, progress: &mut dyn FnMut(u32) -> bool| {
+                let percent = |n: u32| (100 * n / units).min(99);
+                let start = percent(done);
+                done += if image.exposure == tables::EXPOSURE {
+                    1
+                } else {
+                    4
+                };
+                let end = percent(done);
+                check(progress(start))?;
+                self.require_home()?;
+                let result = self.pass(image, infrared, boost, |p| {
+                    progress(start + p * (end - start) / 100)
+                });
+                if result.is_err() {
+                    // Disarm if discovery, calibration or a feed failed before
+                    // automatic parking was armed. Never attempt a blind seek.
+                    let _ = self.asic.write(REG_01, 0x22);
+                    let _ = self.asic.write(REG_02, 0);
+                }
+                let closed = self.close();
+                let samples = result?;
+                closed?;
+                let codes: [u16; 3] = self.frontend[2..5].try_into().unwrap();
+                Ok::<_, Error>((samples, codes, end))
+            };
+
+        let (rgb, normal_codes, _) = pass(mode, false, [1.; 3], &mut progress)?;
+        let infrared = if ir {
+            Some(pass(mode, true, [1.; 3], &mut progress)?.0)
+        } else {
+            None
         };
-        let rgb = pass(false, 0, if ir { 50 } else { 99 })?;
-        let infrared = if ir { Some(pass(true, 50, 99)?) } else { None };
-        Ok(Frame {
+        let mut frame = Frame {
             width: mode.width(),
             height: mode.height(),
             rgb,
             infrared,
-        })
+        };
+        let mut report = ScanReport {
+            normal_codes,
+            ..Default::default()
+        };
+        if repeat {
+            let boost = merge::film_gains(&frame);
+            let (extra, codes, end) = pass(mode, false, boost, &mut progress)?;
+            report.second_codes = Some(codes);
+            let expected =
+                [0, 1, 2].map(|c| (75.6 - normal_codes[c] as f32) / (75.6 - codes[c] as f32));
+            report.repeat = Some(merge::blend(&mut frame, &extra, expected, || {
+                progress(end)
+            })?);
+        }
+        if let Some(long) = long {
+            let (extra, _, end) = pass(long, false, [1.; 3], &mut progress)?;
+            report.long = Some(merge::blend(&mut frame, &extra, [4.; 3], || progress(end))?);
+        }
+        Ok((frame, report))
     }
 
     fn pass(
         &mut self,
         mode: Mode,
         infrared: bool,
+        boost: [f32; 3],
         mut progress: impl FnMut(u32) -> bool,
     ) -> Result<Vec<u16>> {
         // A fresh boot also clears the preceding pass's shading RAM.
         self.init()?;
         self.require_home()?;
-        let flat = self.calibrate(mode, infrared, &mut progress)?;
+        let flat = self.calibrate_for(mode, infrared, boost, &mut progress)?;
         check(progress(10))?;
         self.setup_image(mode, infrared);
         self.position(mode)?;
@@ -172,7 +256,7 @@ impl<T: Transport> Device<T> {
         a.shadow_set16(REG_DPISET, mode.dpi / 6);
         a.shadow_set24(REG_STRPIXEL, tables::FIRST);
         a.shadow_set24(REG_ENDPIXEL, tables::END);
-        a.shadow_set24(REG_EXPOSURE, tables::EXPOSURE);
+        a.shadow_set24(REG_EXPOSURE, mode.exposure);
         a.shadow_set24(REG_FEEDL, 1);
     }
 
@@ -203,6 +287,53 @@ mod tests {
     use sim::SimTransport;
     fn scanner() -> Device<SimTransport> {
         Device::new(SimTransport::default())
+    }
+
+    #[test]
+    fn only_measured_long_timings() {
+        for dpi in [600, 2400, 7200] {
+            let mut d = scanner();
+            let m = Mode::new(dpi).unwrap();
+            assert!(
+                d.capture_with_quality(m, false, ScanMode::Archive, |_| panic!("started"))
+                    .is_err()
+            );
+        }
+        for (dpi, period) in [(1200, 5000), (3600, 15000)] {
+            let m = Mode::new(dpi).unwrap().long().unwrap();
+            assert_eq!((m.feed, m.period(), m.exposure), (13128, period, 60000));
+            let mut d = scanner();
+            d.setup_image(m, false);
+            assert_eq!(d.asic.shadow_get(REG_CLK_A), 2);
+            assert_eq!(d.asic.shadow_get(REG_CLK_B), 2);
+            assert_eq!(
+                [0, 1, 2].map(|i| d.asic.shadow_get(REG_EXPOSURE + i)),
+                [0, 0xea, 0x60]
+            );
+        }
+    }
+
+    #[test]
+    fn archive_parks_each_pass_and_cancels_before_the_next() {
+        for (threshold, passes) in [(8, 1), (24, 2), (37, 3), (80, 4), (100, 4)] {
+            let mut d = scanner();
+            let mode = Mode::new(1200).unwrap();
+            let mut last = 0;
+            let result = d.capture_with_quality(mode, true, ScanMode::Archive, |p| {
+                assert!(p >= last);
+                last = p;
+                p < threshold
+            });
+            if threshold == 100 {
+                let (frame, report) = result.unwrap();
+                assert!(frame.infrared.is_some());
+                assert!(report.long.is_some());
+            } else {
+                assert!(matches!(result, Err(Error::Stopped)));
+            }
+            assert!(d.asic.usb.home);
+            assert_eq!(d.asic.usb.image_bytes, 1728 * 1209 * 6 * passes);
+        }
     }
 
     #[test]

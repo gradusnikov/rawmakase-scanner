@@ -89,8 +89,33 @@ impl Capabilities {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Preset {
+    #[default]
+    Fast,
+    Quality,
+    Archive,
+}
+
+impl Preset {
+    pub fn available(self, dpi: u32) -> bool {
+        self != Self::Archive || matches!(dpi, 1200 | 3600)
+    }
+
+    pub fn for_scan(self, device: &Capabilities, preview: bool, dpi: u32) -> Self {
+        if preview || !device.direct_usb() {
+            Self::Fast
+        } else if !self.available(dpi) {
+            Self::Quality
+        } else {
+            self
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Job {
+    pub preset: Preset,
     pub dpi: u32,
     pub bits: u32,
     pub backend: Backend,
@@ -123,6 +148,7 @@ impl Progress {
 }
 
 pub struct ResultFrame {
+    pub pass_summary: String,
     pub preview: Preview,
     pub size: (u32, u32),
     pub path: Option<PathBuf>,
@@ -201,6 +227,7 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
         None
     };
     progress.check()?;
+    let mut pass_summary = String::new();
     let (frame, profile, ir) = match job.backend {
         Backend::Demo => (
             demo_frame(job),
@@ -218,14 +245,35 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
                 matches!(job.bits, 16 | 48) && (!want_ir || job.bits == 48),
                 "Choose 48-bit RGB for infrared or 16-bit grayscale without infrared."
             );
-            let mut raw = opticfilm8300::scan(job.dpi, want_ir, |percent| {
-                progress.percent.store(percent.min(99), Ordering::Relaxed);
-                progress.check().is_ok()
-            })
-            .map_err(|error| match error {
-                opticfilm8300::Error::Stopped => anyhow::Error::new(Cancelled),
-                other => anyhow::Error::new(other),
-            })?;
+            use opticfilm8300::ScanMode;
+            let quality = match job.preset {
+                Preset::Fast => ScanMode::Fast,
+                Preset::Quality => ScanMode::Quality,
+                Preset::Archive => ScanMode::Archive,
+            };
+            let (mut raw, report) =
+                opticfilm8300::scan_with_quality(job.dpi, want_ir, quality, |percent| {
+                    progress.percent.store(percent.min(99), Ordering::Relaxed);
+                    progress.check().is_ok()
+                })
+                .map_err(|error| match error {
+                    opticfilm8300::Error::Stopped => anyhow::Error::new(Cancelled),
+                    other => anyhow::Error::new(other),
+                })?;
+            if let Some(repeat) = report.repeat {
+                pass_summary.push_str(if repeat.used() {
+                    " · 2× RGB"
+                } else {
+                    " · Repeat skipped"
+                });
+            }
+            if let Some(long) = report.long {
+                pass_summary.push_str(if long.used() {
+                    " · HDR"
+                } else {
+                    " · HDR skipped"
+                });
+            }
             let ir = raw.infrared.take();
             ensure!(!want_ir || ir.is_some(), "Missing infrared pass");
             let profile = if job.bits == 16 {
@@ -291,6 +339,7 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
         None
     };
     Ok(ResultFrame {
+        pass_summary,
         preview,
         size,
         path,
@@ -521,8 +570,27 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn multi_pass_is_only_for_direct_full_scans() {
+        let mut device = probe(true).unwrap();
+        let saved = Preset::Archive;
+        assert_eq!(saved.for_scan(&device, false, 1200), Preset::Fast);
+        device.backend = Backend::DirectUsb;
+        assert_eq!(saved.for_scan(&device, true, 1200), Preset::Fast);
+        for dpi in opticfilm8300::RESOLUTIONS {
+            let expected = if matches!(dpi, 1200 | 3600) {
+                Preset::Archive
+            } else {
+                Preset::Quality
+            };
+            assert_eq!(saved.for_scan(&device, false, dpi), expected);
+        }
+    }
+
     fn demo(dir: &Path) -> Job {
         Job {
+            preset: Preset::Fast,
             dpi: 600,
             bits: 48,
             backend: Backend::Demo,

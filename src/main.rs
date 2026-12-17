@@ -39,7 +39,7 @@ fn common_resolutions(xs: &[u32], ys: &[u32]) -> Vec<u32> {
 }
 
 use anyhow::{Context, Result};
-use capture::{Capabilities, Format, Job, Progress, ResultFrame};
+use capture::{Capabilities, Format, Job, Preset, Progress, ResultFrame};
 use eframe::egui::{self, Color32, RichText, Ui, vec2};
 use rawmakase_scanner::{Library, Negative, Receipt};
 use settings::{Preferences, Settings, settings_path};
@@ -166,6 +166,7 @@ impl App {
         let s = &self.settings;
         let (format, bits, dpi) = s.mode(Some(device));
         let job = Job {
+            preset: s.preset.for_scan(device, preview, dpi),
             dpi: if preview { device.preview_dpi() } else { dpi },
             bits: if preview && bits != 16 && device.depths.contains(&24) {
                 24
@@ -179,6 +180,10 @@ impl App {
         let link = !preview && s.add_to_library;
         let verb = if preview {
             "Previewing"
+        } else if job.preset == Preset::Archive {
+            "Archive · Keep the holder still"
+        } else if job.preset == Preset::Quality {
+            "Quality · Keep the holder still"
         } else if format.infrared() {
             "Scanning IR + RGB · Keep the holder still"
         } else {
@@ -321,7 +326,7 @@ impl App {
                 let (w, h) = frame.size;
                 self.preview = Some(frame.preview);
                 self.refresh_preview(ctx);
-                self.caption = format!("{w} × {h} px");
+                self.caption = format!("{w} × {h} px{}", frame.pass_summary);
                 if let Some(path) = frame.path {
                     self.status = format!("Saved {}", path.display());
                     let film = if self.settings.mode(self.device.as_ref()).1 == 16 {
@@ -419,6 +424,25 @@ impl App {
                             }
                         }
                     });
+                if let Some(device) = self.device.as_ref().filter(|d| d.direct_usb()) {
+                    let active = s.preset.for_scan(device, false, dpi);
+                    ui.horizontal(|ui| {
+                        for (choice, label, tip) in [
+                            (Preset::Fast, "Fast", "One RGB pass. Previews always use Fast."),
+                            (Preset::Quality, "Quality", "Two RGB passes. Boost weaker channels on the second pass and average aligned samples."),
+                            (Preset::Archive, "Archive", "Quality plus a 4× exposure for dense film. Requires 1200 or 3600 dpi."),
+                        ] {
+                            ui.add_enabled_ui(choice.available(dpi), |ui| {
+                                let response = ui.selectable_label(active == choice, label)
+                                    .on_hover_text(tip).on_disabled_hover_text(tip);
+                                if response.clicked() { s.preset = choice; }
+                            });
+                        }
+                    });
+                    if active != s.preset {
+                        ui.colored_label(MUTED, "Archive needs 1200 or 3600 dpi.");
+                    }
+                }
             });
             ui.add_space(4.);
             ui.label("Save to");
@@ -480,9 +504,18 @@ impl App {
                     self.scan(true);
                 }
                 let text = if self.demo {
-                    "Save demo frame"
+                    "Save demo frame".to_owned()
+                } else if let Some(device) = self.device.as_ref().filter(|d| d.direct_usb()) {
+                    let (format, _, dpi) = self.settings.mode(Some(device));
+                    let rgb_passes = match self.settings.preset.for_scan(device, false, dpi) {
+                        Preset::Fast => 1,
+                        Preset::Quality => 2,
+                        Preset::Archive => 3,
+                    };
+                    let count = rgb_passes + u32::from(format.infrared());
+                    if count == 1 { "Scan frame".to_owned() } else { format!("Scan frame · {count} passes") }
                 } else {
-                    "Scan frame"
+                    "Scan frame".to_owned()
                 };
                 if ui
                     .add_sized(
@@ -613,7 +646,8 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Frame preview").size(16.).strong());
                     if self.texture.is_some() && ui.available_width() >= 350. {
-                        ui.colored_label(MUTED, &self.caption);
+                        ui.add_sized([ui.available_width()-225.,20.],
+                            egui::Label::new(RichText::new(&self.caption).color(MUTED)).truncate().halign(egui::Align::Min));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let view = &mut self.settings.preview;
@@ -1021,7 +1055,7 @@ mod tests {
             return Ok(());
         };
         std::fs::create_dir_all(&dir)?;
-        for state in ["preview", "monochrome", "disconnected", "busy"] {
+        for state in ["preview", "monochrome", "disconnected", "busy", "archive"] {
             let settings = Settings {
                 folder: PathBuf::from(r"C:\Pictures\Film scans"),
                 format: if state == "monochrome" {
@@ -1037,6 +1071,7 @@ mod tests {
             app.status = "Preview only · No file saved".into();
             let frame = capture::run(
                 &Job {
+                    preset: Preset::Fast,
                     dpi: 600,
                     bits: app.settings.bits,
                     backend: capture::Backend::Demo,
@@ -1045,6 +1080,14 @@ mod tests {
                 },
                 Arc::default(),
             )?;
+            #[cfg(any(windows, target_os = "linux"))]
+            if state == "archive" {
+                app.demo = false;
+                app.settings.preset = Preset::Archive;
+                let d = app.device.as_mut().unwrap();
+                d.backend = capture::Backend::DirectUsb;
+                d.name = "8300i · Direct USB (alpha)".into();
+            }
             if state == "disconnected" {
                 app.demo = false;
                 app.device = None;

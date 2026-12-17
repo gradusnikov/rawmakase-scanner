@@ -292,10 +292,21 @@ impl<T: Transport> Device<T> {
         self.asic.write_ahb(AHB_SLOPE_FAST, &bytes)
     }
 
+    #[cfg(test)]
     pub fn calibrate(
         &mut self,
         mode: tables::Mode,
         ir: bool,
+        progress: &mut impl FnMut(u32) -> bool,
+    ) -> Result<Option<Vec<u32>>> {
+        self.calibrate_for(mode, ir, [1.; 3], progress)
+    }
+
+    pub fn calibrate_for(
+        &mut self,
+        mode: tables::Mode,
+        ir: bool,
+        boost: [f32; 3],
         progress: &mut impl FnMut(u32) -> bool,
     ) -> Result<Option<Vec<u32>>> {
         let w = ShadingWindow {
@@ -334,6 +345,26 @@ impl<T: Transport> Device<T> {
             let r = reference.insert(self.rgb_reference(&w, progress)?);
             (r.codes, &r.dark)
         };
+        // Probe optical black at the actual imaging gain. Keep the lamp
+        // reference at normal gain, where it has headroom, and cache only
+        // the normal calibration for subsequent frames.
+        let raised = crate::merge::gain_codes(codes.0, boost);
+        let adjusted = if !ir && raised != codes.0 {
+            self.pre_offset = false;
+            let offsets = self
+                .black_offsets(raised, 1280., [15, 23, 19])?
+                .map(encode_offset);
+            crate::check(progress(7))?;
+            self.lamp_off()?;
+            self.asic.sleep(Duration::from_millis(340));
+            let black = self.dark_reference(&w, (raised, offsets))?;
+            self.set_fe_codes(codes.0, codes.1)?;
+            self.lamp_on()?;
+            self.wait_for_lamp(LampCheck::Relit, || progress(7))?;
+            Some((offsets, black))
+        } else {
+            None
+        };
         self.reset_stationary_scan_engine()?;
         let declared = declared_shading_size(w.pixels);
         let unity = pack_shading_table(dark, &vec![[SHADING_GAIN_UNITY; 3]; n], declared)?;
@@ -361,6 +392,12 @@ impl<T: Transport> Device<T> {
                 bail!("Unusable white reference on channel {c}. Check the lamp and film holder.")
             }
         }
+        let dark = if let Some((offsets, black)) = &adjusted {
+            self.set_fe_codes(raised, *offsets)?;
+            black
+        } else {
+            dark
+        };
         let measured = pack_shading_table(dark, &shading_gains(&white, 1.0), declared)?;
         self.asic.write_ahb(AHB_SHADING, &measured)?;
         self.references.extend(reference);
@@ -758,6 +795,27 @@ mod tests {
             Err(crate::Error::Device(_))
         ));
         assert!(d.asic.now() - start >= Duration::from_secs(20));
+        assert!(d.asic.usb.home);
+    }
+
+    #[test]
+    fn film_gain_does_not_change_the_cached_reference() {
+        let mut d = Device::new(SimTransport::default());
+        let mode = tables::Mode::new(1200).unwrap();
+        d.init().unwrap();
+        d.calibrate(mode, false, &mut |_| true).unwrap();
+        let normal = d.references[0].codes;
+        let dark = d.references[0].dark.clone();
+        let boost = [1., 1.5, 2.];
+        d.init().unwrap();
+        d.calibrate_for(mode, false, boost, &mut |_| true).unwrap();
+        assert_eq!(d.frontend[2..5], crate::merge::gain_codes(normal.0, boost));
+        assert_ne!(d.frontend[2..5], normal.0);
+        assert_eq!(d.references[0].codes, normal);
+        assert_eq!(d.references[0].dark, dark);
+        d.init().unwrap();
+        d.calibrate(mode, false, &mut |_| true).unwrap();
+        assert_eq!(d.frontend[2..5], normal.0);
         assert!(d.asic.usb.home);
     }
 

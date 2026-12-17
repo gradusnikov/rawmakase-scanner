@@ -1,5 +1,5 @@
 use crate::{
-    capture::{Capabilities, Format},
+    capture::{Capabilities, Format, Preset},
     preview,
 };
 use anyhow::{Context, Result};
@@ -17,6 +17,7 @@ pub struct Settings {
     pub add_to_library: bool,
     pub auto_negative: bool,
     pub dpi: u32,
+    pub preset: Preset,
     pub bits: u32,
     pub format: Format,
     pub compress_tiff: bool,
@@ -55,6 +56,7 @@ impl Default for Settings {
             add_to_library: false,
             auto_negative: false,
             dpi: 3600,
+            preset: Preset::Fast,
             bits: 48,
             format: Format::Tiff,
             compress_tiff: false,
@@ -237,6 +239,7 @@ mod tests {
             folder: dir.path().join("Rolki Łódź"),
             editor: dir.path().join("Editor/RAWmakase.exe"),
             dpi: 7200,
+            preset: Preset::Quality,
             bits: 48,
             format: Format::DngIr,
             demo: true,
@@ -287,6 +290,7 @@ mod tests {
         let mut prefs = Preferences::open(Some(path.clone()));
         let mut settings = prefs.settings();
         assert_eq!(settings.dpi, 1800);
+        assert_eq!(settings.preset, Preset::Fast);
         assert_eq!(settings.format, Format::Tiff);
         assert!(!settings.preview.auto_levels && !settings.demo);
         fs::remove_file(&path)?;

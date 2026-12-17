@@ -34,7 +34,7 @@ pub const AFE_WIDE_ENDPIXEL: u32 = 0x40 + 62268 / 6;
 pub const AFE_DPISET: u32 = 1200;
 pub const AFE_CLOCKS: PassClocks = clocks(0x04, 0x01, 0x30);
 
-/// EXPOSURE (0x7d-0x7f) of every pass and of the calibration exposure tables.
+/// EXPOSURE (0x7d-0x7f) of standard passes and of the calibration exposure tables.
 pub const EXPOSURE: u32 = 15000;
 /// Front end codes per channel: PGA gains (front end registers 2-4) and
 /// offsets (5-7, 9-bit sign-magnitude: bit 8 negates).
@@ -84,6 +84,7 @@ pub const REFERENCE_STEPS: u32 = 28292;
 pub struct Mode {
     pub dpi: u32,
     pub feed: u32,
+    pub exposure: u32,
     pub rows: u32,
     pub timing: Timing,
     pub strip_linesel: u8,
@@ -114,6 +115,7 @@ impl Mode {
             white: clocks(white, wclk, wclk),
         };
         let mode = Self {
+            exposure: EXPOSURE,
             dpi,
             feed,
             rows,
@@ -121,13 +123,34 @@ impl Mode {
             strip_linesel,
             stagger,
         };
+        mode.checked()
+    }
+
+    // Only the two full-frame long passes measured on this model
+    // (pyopticfilm GL128 comparison §10.3). Leave strip clocks alone.
+    pub fn long(mut self) -> crate::Result<Self> {
+        if !matches!(self.dpi, 1200 | 3600) {
+            return Err(crate::Error::InvalidRequest(
+                "Archive requires 1200 or 3600 dpi".into(),
+            ));
+        }
+        self.exposure = 60000;
+        self.feed = 13128;
+        self.timing.image = clocks(self.timing.image.dummy, 2, 2);
+        self.checked()
+    }
+
+    fn checked(self) -> crate::Result<Self> {
+        let Self {
+            feed, rows, dpi, ..
+        } = self;
         // No arbitrary offsets, extrapolated line counts or oversized moves.
         if feed > 13128 || feed + (rows * 14400u32).div_ceil(dpi) > 27648 {
             return Err(crate::Error::InvalidRequest(
                 "Outside 8300i travel envelope".into(),
             ));
         }
-        Ok(mode)
+        Ok(self)
     }
 
     pub fn width(self) -> u32 {
@@ -137,7 +160,7 @@ impl Mode {
         u8::from(self.dpi == 7200)
     }
     pub fn period(self) -> u32 {
-        EXPOSURE * (1 + u32::from(self.linesel())) * self.dpi / 14400
+        self.exposure * (1 + u32::from(self.linesel())) * self.dpi / 14400
     }
 }
 

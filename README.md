@@ -25,7 +25,7 @@ Windows must associate the 8300i with `usbscan.sys`. This release does not insta
 
 **Direct USB** is selected on first launch, even when ScanAPI is installed. Clear the checkbox to use the optional Plustek ScanAPI or WIA compatibility path. The app remembers your choice. Start with `--usbscan` to force Direct USB for one launch. If Direct USB fails, the app displays the error and lets you switch modes.
 
-One 8300i on Windows returned a valid home and motor status and completed a 600 dpi preview through USBScan. High-resolution scans, infrared and cancellation still need physical testing on this Windows backend.
+One 8300i on Windows completed a 600 dpi preview and a 1200 dpi Archive scan through USBScan. A separate status check confirmed the head was parked and the motor off. Archive at 3600 dpi, infrared and cancellation still need physical testing on Windows.
 
 ## Scan a frame
 
@@ -36,6 +36,18 @@ One 8300i on Windows returned a valid home and motor status and completed a 600 
 5. With library import off, **Open scans in RAWmakase** starts the installed editor with the saved file. If needed, use **Locate RAWmakase** to choose `rawmakase.exe`. The link below the preview can send the last saved file again. To avoid launching a separate window for every exposure, turn off automatic opening and import the finished folder together.
 
 In RAWmakase, open **Develop > Negative**, set **Film** to **Color** or **B&W**, pick a clear film edge if available, crop out the holder, and use **Auto** on the Levels row. For slides leave Negative off. RAWmakase handles the full-resolution edit. Opening a photo in RAWmakase may add its folder to the active catalog.
+
+## Direct USB scan presets (experimental)
+
+| Preset | Visible passes | When to use it |
+| --- | --- | --- |
+| **Fast** (default) | One | Ordinary scans and all previews |
+| **Quality** | Two | Repeated sampling with up to 2× analog gain on weaker channels, useful for the orange mask on color negatives |
+| **Archive** | Three | Quality plus a 4× longer exposure for dense areas of the film, at 1200 or 3600 dpi |
+
+Leave the holder still until the scan finishes. Choosing an infrared format adds one separate IR pass. The button shows the total number of passes. At other resolutions, a saved Archive preference temporarily selects Quality. The [8300i timing measurements](https://github.com/jboneng/pyopticfilm/blob/ef05583128f33fe920f61a69ca4d309e9993bb1e/docs/gl128-model-comparison.md) cover long exposures at these two resolutions.
+
+The scanner meters the first frame, then aligns and scales additional samples to the first pass before blending in linear light. It ignores clipped or inconsistent samples and skips passes when alignment or exposure cannot be verified. The preview caption shows which passes contributed. TIFF and DNG contain one merged image, with the original IR plane when requested. Use Fast to keep a single unmerged exposure.
 
 ## Preview controls
 
@@ -50,7 +62,7 @@ Clear both boxes to see the original preview. The scanner estimates levels from 
 
 ## Saved settings
 
-The app saves changes as you make them in `%APPDATA%\RAWmakase Scanner\config\settings.json`. It remembers the folder, editor, scan format and depth, resolution, TIFF compression, preview controls, RAWmakase options, **Direct USB** and **Demo**. The `--demo` command line switch applies to one launch. If the driver temporarily offers fewer scan modes, your preferred mode returns when it becomes available again.
+The app saves changes as you make them in `%APPDATA%\RAWmakase Scanner\config\settings.json`. It remembers the folder, editor, scan format and depth, resolution, scan preset, TIFF compression, preview controls, RAWmakase options, **Direct USB** and **Demo**. The `--demo` command line switch applies to one launch. If the driver temporarily offers fewer scan modes, your preferred mode returns when it becomes available again.
 
 If the app cannot save, select **Retry** after fixing the reported problem. For damaged settings the app keeps a `settings-invalid-*.json` backup in the same folder and tries to recover the older Windows format. Check the import options after recovery. If recovery fails, the app uses defaults. To reset preferences manually, close the app and rename `settings.json`.
 
