@@ -75,8 +75,8 @@ pub fn settings_path() -> Option<PathBuf> {
 
 impl Settings {
     #[cfg(any(windows, test))]
-    pub fn use_direct_usb(&self, scanapi_installed: bool) -> bool {
-        self.windows_direct_usb.unwrap_or(!scanapi_installed)
+    pub fn use_direct_usb(&self) -> bool {
+        self.windows_direct_usb.unwrap_or(true)
     }
 
     // A temporary WIA fallback must not replace the preferred ScanAPI mode.
@@ -268,16 +268,14 @@ mod tests {
     }
 
     #[test]
-    fn windows_transport_respects_existing_installs_and_explicit_choices() {
+    fn windows_defaults_to_direct_usb_and_respects_explicit_choices() {
         let mut settings: Settings = serde_json::from_str("{}").unwrap();
-        assert!(settings.use_direct_usb(false));
-        assert!(!settings.use_direct_usb(true));
+        assert!(settings.use_direct_usb());
         for choice in [true, false] {
             settings.windows_direct_usb = Some(choice);
             let saved = serde_json::to_string(&settings).unwrap();
             let restored: Settings = serde_json::from_str(&saved).unwrap();
-            assert_eq!(restored.use_direct_usb(true), choice);
-            assert_eq!(restored.use_direct_usb(false), choice);
+            assert_eq!(restored.use_direct_usb(), choice);
         }
     }
 

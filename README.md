@@ -4,7 +4,7 @@ Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose 
 
 **[Linux x86-64 · v0.4.0-alpha.3](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.3/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
 
-**[Windows x64 · v0.3.2](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
+**[Windows x64 · v0.4.0-alpha.4](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.4/RAWmakase-Scanner-win64-0.4.0-alpha.4.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.4) · [Build from source](#build)
 
 ![RAWmakase Scanner showing the positive preview of a lifeguard tower on an LA beach with Invert negative and Auto Levels enabled](docs/preview.png)
 
@@ -14,27 +14,25 @@ Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose 
 
 The [Linux alpha](linux/README.md) uses a native Rust USB driver. A physical 8300i completed a 600 dpi preview, a 600 dpi monochrome DNG and a 3600 dpi RGB + IR TIFF. The instructions below cover Windows.
 
-- **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
-- The Windows v0.3.2 download uses the Plustek driver and QuickScan Plus. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.
+- **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. Direct USB is the default. It runs the Rust scan engine through Microsoft's USBScan service without loading Plustek ScanAPI or WIA.
+- Close other scanning apps before connecting. Direct USB requires no QuickScan Plus, SilverFast, Python or separate Rust runtime.
 - RAWmakase is optional for saving files. Use **TIFF · 64-bit RGB + IR** for infrared dust removal with existing RAWmakase builds. [DNG infrared](https://github.com/pch/rawmakase/pull/1633) and [automatic inversion on import](https://github.com/pch/rawmakase/pull/1634) each need editor support.
 - This is an independent, unsigned pre-release. Try **Demo** to explore the controls without accessing the scanner.
 
 ## Experimental Windows direct USB
 
-The Windows test build can use Microsoft's USBScan service to run the same Rust scan engine as Linux. Choose **Direct USB** to save that preference. When no preference has been saved, the app selects Direct USB if the Plustek ScanAPI DLL is absent. Start with `--usbscan` to bypass ScanAPI and WIA for one launch. A connection error in this mode leaves the scanner unavailable until you fix the problem or switch modes.
+Windows must associate the 8300i with `usbscan.sys`. This release does not install or replace drivers. On the test PC, the existing Plustek setup had already configured that association. Automatic setup on a clean Windows installation remains unverified.
 
-Windows must already associate the 8300i with `usbscan.sys`. The app does not install or change a driver. On the test PC, Plustek's setup files supplied that association. A successful direct USB test on this system does not establish that Windows will configure a new scanner automatically. Keep your current driver installation in place.
+**Direct USB** is selected on first launch, even when ScanAPI is installed. Clear the checkbox to use the optional Plustek ScanAPI or WIA compatibility path. The app remembers your choice. Start with `--usbscan` to force Direct USB for one launch. If Direct USB fails, the app displays the error and lets you switch modes.
 
-Close other scanning apps. Turn off **Demo**, confirm **8300i · Microsoft USBScan (alpha)** and try **Preview** at 600 dpi. Check that the full frame appears and the head returns home. Keep the holder still until the scanner parks. **Cancel scan**, **Esc** and closing the window all let the active pass finish before releasing the scanner.
-
-On one Windows 8300i the USBScan probe read the home and motor status and the user reported a working preview. High-resolution scans, infrared and cancellation still need physical testing on this Windows backend.
+One 8300i on Windows returned a valid home and motor status and completed a 600 dpi preview through USBScan. High-resolution scans, infrared and cancellation still need physical testing on this Windows backend.
 
 ## Scan a frame
 
-1. Connect the scanner, power it on and close other scanning apps. Extract the ZIP and open `rawmakase-scanner.exe`. The app should show **Plustek ScanAPI**. Select **Refresh** after reconnecting.
-2. Insert the holder, choose a format and select **Preview**. The app scans at 600 dpi without saving. For negatives, turn on **Invert negative** and **Auto Levels** above the preview.
+1. Connect the scanner, power it on and close other scanning apps. Extract the ZIP and open `rawmakase-scanner.exe`. Turn off **Demo** and check for **8300i · Microsoft USBScan (alpha)**. Select **Refresh** after reconnecting.
+2. Insert the holder, choose a format and select **Preview**. The app scans at 600 dpi without saving. Check that the full frame appears and the carriage returns home. For negatives, turn on **Invert negative** and **Auto Levels** above the preview.
 3. Choose a folder under **Save to**. For infrared choose **TIFF · 64-bit RGB + IR** at **3600 dpi** (about 151 MiB). For RGB alone choose **TIFF · 48-bit RGB** and **3600 dpi**. This produces a 5184 × 3600 frame of about 107 MiB. The table below lists the TIFF and DNG options.
-4. Select **Scan frame**. Wait for the carriage to finish before advancing the holder manually. Scans are numbered from `Frame-0001.tif` or `Frame-0001.dng`. Existing files are never replaced. Cancellation takes effect between blocks or when the current driver or encoding call returns.
+4. Select **Scan frame**. Wait for the carriage to finish before advancing the holder manually. Scans are numbered from `Frame-0001.tif` or `Frame-0001.dng`. Existing files are never replaced. With Direct USB, **Cancel scan**, **Esc** or closing the window lets the active pass finish so the carriage can park. The app discards the cancelled frame and skips any remaining pass.
 5. With library import off, **Open scans in RAWmakase** starts the installed editor with the saved file. If needed, use **Locate RAWmakase** to choose `rawmakase.exe`. The link below the preview can send the last saved file again. To avoid launching a separate window for every exposure, turn off automatic opening and import the finished folder together.
 
 In RAWmakase, open **Develop > Negative**, set **Film** to **Color** or **B&W**, pick a clear film edge if available, crop out the holder, and use **Auto** on the Levels row. For slides leave Negative off. RAWmakase handles the full-resolution edit. Opening a photo in RAWmakase may add its folder to the active catalog.
@@ -52,7 +50,7 @@ Clear both boxes to see the original preview. The scanner estimates levels from 
 
 ## Saved settings
 
-The app saves changes as you make them in `%APPDATA%\RAWmakase Scanner\config\settings.json`. It remembers the folder, editor, scan format and depth, resolution, TIFF compression, preview controls, RAWmakase options and **Demo** checkbox. The `--demo` command line switch applies to one launch. If the driver temporarily offers fewer scan modes, your preferred mode returns when it becomes available again.
+The app saves changes as you make them in `%APPDATA%\RAWmakase Scanner\config\settings.json`. It remembers the folder, editor, scan format and depth, resolution, TIFF compression, preview controls, RAWmakase options, **Direct USB** and **Demo**. The `--demo` command line switch applies to one launch. If the driver temporarily offers fewer scan modes, your preferred mode returns when it becomes available again.
 
 If the app cannot save, select **Retry** after fixing the reported problem. For damaged settings the app keeps a `settings-invalid-*.json` backup in the same folder and tries to recover the older Windows format. Check the import options after recovery. If recovery fails, the app uses defaults. To reset preferences manually, close the app and rename `settings.json`.
 
@@ -63,21 +61,21 @@ If the app cannot save, select **Retry** after fixing the reported problem. For 
 | TIFF | Visible image with an ICC profile and optional infrared | Use for the existing RAWmakase dust tool. |
 | DNG | Uncompressed LinearRaw, with optional infrared | Use for RAW development. Reading the infrared page needs a compatible RAWmakase build. |
 
-Both formats record the resolution and keep the original 16-bit samples from Plustek ScanAPI. Choose **16-bit Monochrome**, **48-bit RGB** or **64-bit RGB + IR**. The driver determines which options are available. The WIA fallback offers TIFF only.
+Both formats record the resolution and retain 16 bits per channel with Direct USB or ScanAPI. Choose **16-bit Monochrome**, **48-bit RGB** or **64-bit RGB + IR**. The driver determines which options are available. The WIA fallback offers TIFF only.
 
 **Lossless TIFF compression** applies Deflate with horizontal prediction to every page, including the infrared page. It can take longer and the space saved depends on the scan. Leaving it off writes an uncompressed TIFF. Both preserve the same samples.
 
 ## Monochrome film
 
-Choose **TIFF · 16-bit Monochrome** or **DNG · 16-bit Monochrome** in Format. Both use the Plustek driver's native grayscale mode. They retain one 16-bit sample per pixel. TIFF embeds a linear gray ICC profile. At 3600 dpi a 5184 × 3600 monochrome TIFF takes about 36 MiB. Monochrome scans use one visible-light pass and omit infrared. The WIA fallback offers RGB only.
+Choose **TIFF · 16-bit Monochrome** or **DNG · 16-bit Monochrome** in Format. Direct USB converts linear RGB to grayscale. ScanAPI uses the Plustek driver's native grayscale mode. They retain one 16-bit sample per pixel. TIFF embeds a linear gray ICC profile. At 3600 dpi a 5184 × 3600 monochrome TIFF takes about 36 MiB. Monochrome scans use one visible-light pass and omit infrared. The WIA fallback offers RGB only.
 
 A negative stays negative in the saved file. In RAWmakase choose **Develop > Negative > Film > B&W**, then **Auto** on the Levels row. The library extension imports grayscale scans in the same way as RGB scans.
 
 ## Infrared scans
 
-Choose **TIFF · 64-bit RGB + IR** or **DNG · 64-bit RGB + IR** in Format. **Keep the film still until both passes finish**. The first uses infrared illumination, the second visible light. Preview stays RGB-only. A missing or incomplete pass fails the scan before a file is published.
+Choose **TIFF · 64-bit RGB + IR** or **DNG · 64-bit RGB + IR** in Format. **Keep the film still until both passes finish**. Direct USB captures visible light first and infrared second. ScanAPI uses the reverse order. Preview stays RGB-only. A missing or incomplete pass fails the scan before a file is published.
 
-The TIFF follows the SilverFast HDRi page layout. It contains a 48-bit RGB image, a reduced 48-bit RGB preview with `NewSubfileType=1` and a matching full-size 16-bit grayscale infrared plane with `NewSubfileType=4` and BlackIsZero. The IR samples come from the green CCD line under IR illumination. RAWmakase checks the first page's software prefix to recognize this convention. The tag reads `SilverFast HDRi-compatible TIFF by RAWmakase Scanner`. The app uses its own ICC profile and does not copy proprietary SilverFast metadata.
+The TIFF follows the SilverFast HDRi page layout. It contains a 48-bit RGB image, a reduced 48-bit RGB preview with `NewSubfileType=1` and a matching full-size 16-bit grayscale infrared plane with `NewSubfileType=4` and BlackIsZero. Direct USB combines the three sensor channels under IR illumination. ScanAPI uses the green CCD line. RAWmakase checks the first page's software prefix to recognize this convention. The tag reads `SilverFast HDRi-compatible TIFF by RAWmakase Scanner`. The app uses its own ICC profile and does not copy proprietary SilverFast metadata.
 
 The DNG stores visible RGB in the first directory. The next directory holds the full-size 16-bit grayscale infrared pass, marked with the private value `NewSubfileType=0x80000000`, `ImageDescription=Infrared` and BlackIsZero. Both directories carry `Software=RAWmakase Scanner`. DNG reserves type 4 for transparency. Other readers may ignore the infrared data or discard it on export. Keep the original file. Choose TIFF if your editor lacks support for this scanner’s DNG infrared page.
 
@@ -97,23 +95,23 @@ The extension reports only the finished file to RAWmakase over its photo-source 
 
 ## Driver and color
 
-The native path uses the 64-bit Plustek ScanAPI installed at `C:\Program Files (x86)\Plustek\OpticFilm 8300i\ScanApi_x64.dll`. The interface is private. The app checks the DLL's SHA-256 against the version tested here before loading it. The DLL is not redistributed. A driver update or nonstandard install location may disable this path. This program never installs or replaces drivers.
+With Direct USB turned off, the compatibility path tries the 64-bit Plustek ScanAPI installed at `C:\Program Files (x86)\Plustek\OpticFilm 8300i\ScanApi_x64.dll`. The interface is private. The app checks the DLL's SHA-256 against the version tested here before loading it. The DLL is not redistributed. A driver update or nonstandard install location may disable this path. This program never installs or replaces drivers.
 
-Native capture uses the positive film source for both slides and negatives, requests 16 bits per channel and supplies identity tone curves. Color TIFF uses a linear RGB ICC profile with sRGB primaries. Color DNG uses a matching D65 color matrix and neutral white balance. This is an assumption about the scanner's response. Sensor linearity and color accuracy have not been calibrated. The utility leaves dust removal to RAWmakase. Multi-exposure is unavailable.
+ScanAPI capture uses the positive film source for both slides and negatives, requests 16 bits per channel and supplies identity tone curves. Color TIFF uses a linear RGB ICC profile with sRGB primaries. Color DNG uses a matching D65 color matrix and neutral white balance. This is an assumption about the scanner's response. Sensor linearity and color accuracy have not been calibrated. The utility leaves dust removal to RAWmakase. Multi-exposure is unavailable.
 
-If ScanAPI is unavailable, the app tries Windows Image Acquisition (WIA) for the 8300i, including `Film Scanner(A2K)` and USB ID `07B3:181F`. WIA choices depend on the driver and may be limited to 24-bit RGB. The app checks the received depth and retains an embedded ICC profile if present. On the tested PC WIA fails at initialization with `0x80070057`. If you see that error, check the Plustek installation, USB and power, close scanning apps and select **Refresh**.
+In compatibility mode, if ScanAPI is unavailable, the app tries Windows Image Acquisition (WIA) for the 8300i, including `Film Scanner(A2K)` and USB ID `07B3:181F`. WIA choices depend on the driver and may be limited to 24-bit RGB. The app checks the received depth and retains an embedded ICC profile if present. On the tested PC WIA fails at initialization with `0x80070057`. If you see that error, check the Plustek installation, USB and power, close scanning apps and select **Refresh**.
 
 ## Windows trial and verification
 
-The 8300i produced a 600 dpi monochrome TIFF and 3600 dpi RGB DNG and RGB + IR TIFF files. Tests with synthetic frames verified monochrome and RGB DNG rendering. A development build of the RAWmakase decoder with scanner DNG support read all 17,915,904 infrared values from both a 5184 × 3456 DNG and a losslessly compressed TIFF. The scanner’s import requests were checked against both the existing and proposed extension protocols.
+With ScanAPI, the 8300i produced a 600 dpi monochrome TIFF and 3600 dpi RGB DNG and RGB + IR TIFF files. Tests with synthetic frames verified monochrome and RGB DNG rendering. A development build of the RAWmakase decoder with scanner DNG support read all 17,915,904 infrared values from both a 5184 × 3456 DNG and a losslessly compressed TIFF. The scanner’s import requests were checked against both the existing and proposed extension protocols.
 
 Start `rawmakase-scanner.exe --demo` or select **Demo** for a synthetic frame. **Save demo frame** writes a numbered `Demo-` file and uses the same RAWmakase handoff. Clear **Demo** to reconnect to hardware.
 
-Earlier hardware tests with the Windows app completed a real 600 dpi preview. The capture code wrote both RGB and RGB + IR files at 3600 dpi. RAWmakase’s decoder recognized the infrared plane in metadata and loaded 18,662,400 samples. The Windows SDK test used a mock host. A separate test used RAWmakase’s real catalog import code with a temporary catalog and verified duplicate handling. Automatic negative conversion on import and DNG infrared dust removal have not been verified together in an installed editor. Hardware cancellation on Windows and higher resolutions remain unverified.
+Earlier hardware tests with ScanAPI completed a real 600 dpi preview. The capture code wrote both RGB and RGB + IR files at 3600 dpi. RAWmakase’s decoder recognized the infrared plane in metadata and loaded 18,662,400 samples. The Windows SDK test used a mock host. A separate test used RAWmakase’s real catalog import code with a temporary catalog and verified duplicate handling. Automatic negative conversion on import and DNG infrared dust removal have not been verified together in an installed editor. Hardware cancellation on Windows and higher resolutions remain unverified.
 
 ## License
 
-RAWmakase Scanner is free software under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later). It comes without warranty. The Linux USB driver adapts Candela and pyopticfilm. See the [driver credits](linux/opticfilm/NOTICE) and [RAWmakase SDK license](RAWmakase-SDK-LICENSE.txt). Third-party components retain their own licenses.
+RAWmakase Scanner is free software under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later). It comes without warranty. The shared USB scan engine adapts Candela and pyopticfilm. See the [driver credits](linux/opticfilm/NOTICE) and [RAWmakase SDK license](RAWmakase-SDK-LICENSE.txt). Third-party components retain their own licenses.
 
 ## Build
 

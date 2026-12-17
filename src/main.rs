@@ -98,10 +98,8 @@ struct App {
 
 impl App {
     fn new(settings: Settings, demo: bool) -> Self {
-        #[cfg(all(windows, target_arch = "x86_64"))]
-        let usbscan = settings.use_direct_usb(plustek::installed());
-        #[cfg(all(windows, not(target_arch = "x86_64")))]
-        let usbscan = settings.use_direct_usb(false);
+        #[cfg(windows)]
+        let usbscan = settings.use_direct_usb();
         Self {
             preferences: None,
             demo: demo || settings.demo,
