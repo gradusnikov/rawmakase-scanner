@@ -84,6 +84,7 @@ struct App {
     demo: bool,
     device: Option<Capabilities>,
     work: Option<Work>,
+    close_after_scan: bool,
     status: String,
     error: bool,
     preview: Option<preview::Preview>,
@@ -101,6 +102,7 @@ impl App {
             settings,
             device: None,
             work: None,
+            close_after_scan: false,
             status: String::new(),
             error: false,
             preview: None,
@@ -242,6 +244,36 @@ impl App {
         self.texture = Some(ctx.load_texture("film", image, egui::TextureOptions::LINEAR));
     }
 
+    fn scanning(&self) -> bool {
+        self.device.is_some() && self.work.is_some() && !self.importing
+    }
+
+    // Handle close in logic, which also runs when the window is hidden.
+    // Keep polling on the UI thread until the worker has released the device.
+    fn update_work(&mut self, ctx: &egui::Context) {
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if self.scanning() && (close || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+            self.close_after_scan |= close;
+            if let Some(work) = &self.work {
+                work.progress.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        self.poll(ctx);
+        if self.close_after_scan {
+            if close && (self.work.is_some() || self.error) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            if self.work.is_none() {
+                self.close_after_scan = false;
+                // Leave a parking or USB error visible so the user knows
+                // the scanner may need a power cycle.
+                if !self.error && !close {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(work) = &self.work else { return };
         let result = match work.rx.try_recv() {
@@ -255,6 +287,10 @@ impl App {
         self.work = None;
         self.importing = false;
         match result {
+            Err(e) if e.is::<capture::Cancelled>() => {
+                self.status = "Scan cancelled · No file saved".into();
+                self.error = false;
+            }
             Err(e) => self.fail(format!("{e:#}")),
             Ok(Event::Added(status)) => self.status = status,
             Ok(Event::Found(device)) => {
@@ -438,21 +474,6 @@ impl App {
                 }
             });
         });
-        if let Some(work) = &self.work
-            && self.device.is_some()
-            && !self.importing
-        {
-            let stopping = work.progress.cancel.load(Ordering::Relaxed);
-            if ui
-                .add_enabled(
-                    !stopping,
-                    egui::Button::new(if stopping { "Stopping…" } else { "Cancel" }),
-                )
-                .clicked()
-            {
-                work.progress.cancel.store(true, Ordering::Relaxed);
-            }
-        }
     }
 
     fn draw(&mut self, ui: &mut Ui) {
@@ -484,15 +505,55 @@ impl App {
                 }
                 if let Some(work) = &self.work {
                     let pct = work.progress.percent.load(Ordering::Relaxed);
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        if pct == 100 {
-                            ui.label("Saving frame…");
-                        } else if pct > 0 {
-                            ui.label(format!("{} · {pct}%", work.label));
-                        } else {
-                            ui.label(&work.label);
+                    // Pin cancellation outside the scrollable settings.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.scanning() {
+                            let stopping = work.progress.cancel.load(Ordering::Relaxed);
+                            let text = if stopping {
+                                "Cancelling…"
+                            } else {
+                                "Cancel scan"
+                            };
+                            let button = egui::Button::new(
+                                RichText::new(text).strong().color(Color32::BLACK),
+                            )
+                            .fill(ACCENT)
+                            .min_size(vec2(124., 34.));
+                            if ui
+                                .add_enabled(!stopping, button)
+                                .on_hover_text("Cancel scan (Esc)")
+                                .clicked()
+                            {
+                                work.progress.cancel.store(true, Ordering::Relaxed);
+                            }
                         }
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width(), 34.),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spinner();
+                                if work.progress.cancel.load(Ordering::Relaxed) {
+                                    let message = if pct == 100 {
+                                        "Discarding frame…".to_owned()
+                                    } else if cfg!(target_os = "linux") && !self.demo {
+                                        format!("Waiting for scanner to return home · {pct}%")
+                                    } else {
+                                        "Stopping scan…".to_owned()
+                                    };
+                                    if self.close_after_scan {
+                                        ui.label(format!("Closing · {message}"));
+                                    } else {
+                                        ui.label(message);
+                                    }
+                                } else if pct == 100 {
+                                    ui.label("Saving frame…");
+                                } else if pct > 0 {
+                                    ui.label(format!("{} · {pct}%", work.label));
+                                } else {
+                                    ui.label(&work.label);
+                                }
+                            },
+                        );
                     });
                 } else {
                     ui.colored_label(
@@ -616,18 +677,10 @@ fn format_label(format: Format, bits: u32) -> String {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.poll(ctx);
+        self.update_work(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        if self.device.is_some()
-            && let Some(work) = &self.work
-            && ui.ctx().input(|i| i.viewport().close_requested())
-        {
-            work.progress.cancel.store(true, Ordering::Relaxed);
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        }
         self.draw(ui);
         if self.work.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -694,6 +747,89 @@ mod tests {
             common_resolutions(&[3600, 2400, 600, 0, 600], &[600, 3600, 7200]),
             vec![600, 3600]
         );
+    }
+
+    #[test]
+    fn cancel_stays_visible_at_minimum_size_and_keeps_window_open() -> Result<()> {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut app = App::new(Settings::default(), true);
+        app.device = Some(capture::probe(true)?);
+        let (tx, rx) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        app.work = Some(Work {
+            rx,
+            progress: progress.clone(),
+            label: "Scanning IR + RGB · Keep the holder still at 3600 dpi".into(),
+        });
+        let mut harness = Harness::builder()
+            .with_size(vec2(765., 560.))
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    app.update_work(ui.ctx());
+                    app.draw(ui)
+                },
+                app,
+            );
+        harness.run_steps(3);
+        harness.get_by_label("Cancel scan").click();
+        harness.run_steps(3);
+        assert!(progress.cancel.load(Ordering::Relaxed));
+        assert!(!harness.state().close_after_scan);
+        assert!(harness.state().scanning());
+        tx.send(Err(capture::Cancelled.into())).unwrap();
+        harness.run_steps(3);
+        assert!(!harness.state().scanning());
+        assert!(!harness.state().error);
+        assert!(harness.state().status.contains("cancelled"));
+        Ok(())
+    }
+
+    #[test]
+    fn close_waits_for_worker_and_keeps_parking_errors_visible() -> Result<()> {
+        use egui::{ViewportCommand, ViewportId};
+        for failed in [false, true] {
+            let mut app = App::new(Settings::default(), true);
+            app.device = Some(capture::probe(true)?);
+            let (tx, rx) = mpsc::channel();
+            let progress = Arc::new(Progress::default());
+            app.work = Some(Work {
+                rx,
+                progress: progress.clone(),
+                label: "Previewing".into(),
+            });
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(egui::ViewportEvent::Close);
+            for _ in 0..2 {
+                let out = ctx.run_logic(&input, |ctx| app.update_work(ctx));
+                assert!(
+                    out.viewport_commands[&ViewportId::ROOT]
+                        .contains(&ViewportCommand::CancelClose)
+                );
+                assert!(progress.cancel.load(Ordering::Relaxed));
+                assert!(app.scanning() && app.close_after_scan);
+            }
+            tx.send(Err(if failed {
+                anyhow::anyhow!("Could not park")
+            } else {
+                capture::Cancelled.into()
+            }))
+            .unwrap();
+            let out = ctx.run_logic(&egui::RawInput::default(), |ctx| app.update_work(ctx));
+            let close = out
+                .viewport_commands
+                .get(&ViewportId::ROOT)
+                .is_some_and(|c| c.contains(&ViewportCommand::Close));
+            assert_eq!(close, !failed);
+            assert_eq!(app.error, failed);
+            assert!(!app.close_after_scan && !app.scanning());
+        }
+        Ok(())
     }
 
     #[test]

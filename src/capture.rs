@@ -95,9 +95,20 @@ pub struct Progress {
     pub percent: AtomicU32,
 }
 
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scan cancelled.")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
 impl Progress {
     pub fn check(&self) -> Result<()> {
-        ensure!(!self.cancel.load(Ordering::Relaxed), "Scan cancelled.");
+        ensure!(!self.cancel.load(Ordering::Relaxed), Cancelled);
         Ok(())
     }
 }
@@ -193,6 +204,10 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
             let mut raw = opticfilm8300::scan(job.dpi, want_ir, |percent| {
                 progress.percent.store(percent.min(99), Ordering::Relaxed);
                 progress.check().is_ok()
+            })
+            .map_err(|error| match error {
+                opticfilm8300::Error::Stopped => anyhow::Error::new(Cancelled),
+                other => anyhow::Error::new(other),
             })?;
             let ir = raw.infrared.take();
             ensure!(!want_ir || ir.is_some(), "Missing infrared pass");
@@ -240,6 +255,7 @@ pub fn run(job: &Job, progress: std::sync::Arc<Progress>) -> Result<ResultFrame>
         Backend::Wia => false,
     };
     let preview = Preview::new(small, linear);
+    progress.check()?;
     let path = if let Some((mut temp, format)) = output {
         progress.percent.store(100, Ordering::Relaxed);
         write_frame(

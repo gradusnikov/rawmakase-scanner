@@ -1,6 +1,6 @@
 # RAWmakase Scanner for Linux
 
-**0.4.0-alpha.3-dev · OpticFilm 8300i only · USB 07b3:181f**
+**0.4.0-alpha.3-dev.1 · OpticFilm 8300i only · USB 07b3:181f**
 
 The public download below is alpha.2. The development build adds faster calibration on a warm scanner. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
 
@@ -9,6 +9,12 @@ The app can reuse RGB gain, offset and dark measurements for up to three minutes
 The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.2 or newer. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
 
 The x86-64 build targets glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
+
+## Cancelling a scan
+
+In the development build, use **Cancel scan** in the bottom bar or press **Esc**. Closing the window also cancels the scan and closes the app once the scanner returns home. Keep the holder still until the scan stops. The driver finishes reading the active pass, discards the frame and skips any remaining infrared pass. This can take most of a pass at high resolution. A parking error leaves the window open with recovery instructions.
+
+On the public alpha.2 build, allow a scan to finish before quitting. Interrupting a pass in that version can leave the carriage away from home. If the motor is idle and the app reports a parking failure, power-cycle the scanner before trying again.
 
 ## First run
 
@@ -64,7 +70,9 @@ On 2026-12-17 the app's USB probe succeeded as a regular user. A command-line te
 | Lossless RGB + IR TIFF at 3600 dpi | 5184 × 3600 in 60 s including compression. Both passes parked and RAWmakase's development decoder loaded 18,662,400 infrared samples. |
 | Monochrome DNG at 600 dpi | 864 × 600 in 16 s. RAWmakase 0.4.5 on Linux inspected and rendered it. |
 
-The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. RAWmakase 0.13.1 on the desktop imported the TIFF and used the infrared plane for dust removal. The older 0.4.5 CLI rejected the TIFF as an unknown RAW container. Hardware cancellation, other resolutions and DNG infrared remain unverified on this machine.
+The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. RAWmakase 0.13.1 on the desktop imported the TIFF and used the infrared plane for dust removal. The older 0.4.5 CLI rejected the TIFF as an unknown RAW container. Other resolutions and DNG infrared remain unverified on this machine.
+
+On the development driver, cancellation at 20% during a 600 dpi RGB + IR job skipped infrared and parked in 4.2 seconds. Cancellation at 70% during a 3600 dpi infrared pass parked in 11.8 seconds. Separate status reads confirmed an idle motor and the home sensor after each test.
 
 ## Warm scanner timing
 

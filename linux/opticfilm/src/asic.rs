@@ -147,9 +147,11 @@ impl<T: Transport> Asic<T> {
         let mut out = Vec::new();
         out.try_reserve_exact(size)
             .map_err(|_| crate::Error::Device("Not enough memory for the scan".into()))?;
-        while out.len() < size {
-            let block = (size - out.len()).min(BULK_MAX);
-            if image || out.is_empty() {
+        let mut received = 0;
+        let mut cancelled = false;
+        while received < size {
+            let block = (size - received).min(BULK_MAX);
+            if image || received == 0 {
                 let mut header = [0; 8];
                 header[..4].copy_from_slice(&BULK_READ_ADDR.to_le_bytes());
                 let count = if image { block } else { size };
@@ -163,13 +165,21 @@ impl<T: Transport> Asic<T> {
             }
             let data = self.usb.bulk_in(block)?;
             if data.len() != block {
-                bail!("Short scanner read at {} of {size} bytes", out.len());
+                bail!("Short scanner read at {received} of {size} bytes");
             }
-            out.extend_from_slice(&data);
-            if !progress(out.len()) {
-                return Err(crate::Error::Stopped);
+            received += block;
+            // Stopping bulk reads mid-pass can leave the 8300i away from
+            // home even with AGOHOME armed. Drain to the last byte, while
+            // still reporting progress, and discard cancelled image data.
+            if !progress(received) && !cancelled {
+                cancelled = true;
+                out = Vec::new();
+            }
+            if !cancelled {
+                out.extend_from_slice(&data);
             }
         }
+        crate::check(!cancelled)?;
         Ok(out)
     }
 

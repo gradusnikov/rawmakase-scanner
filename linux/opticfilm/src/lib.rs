@@ -40,8 +40,9 @@ pub fn probe() -> Result<()> {
     NusbTransport::open().map(drop)
 }
 
-/// The callback receives 0–99. Return false to cancel. A started pass is
-/// parked before the result is returned, also on short reads and cancellation.
+/// The callback receives 0–99. Return false to cancel. Once positioned, we
+/// finish reading the active pass to allow automatic return, reporting
+/// progress until parking. A cancelled RGB pass never starts infrared.
 pub fn scan(dpi: u32, ir: bool, progress: impl FnMut(u32) -> bool) -> Result<Frame> {
     // The GUI opens a new USB handle on a worker thread for every frame.
     // Take ownership until both passes park. Any error drops all references.
@@ -181,8 +182,9 @@ impl<T: Transport> Device<T> {
         a.write(REG_01, a.shadow_get(REG_01) | REG_01_SCAN)?;
         a.write(REG_START, START_GO)?;
         let deadline = a.now() + Duration::from_secs(30);
+        let mut cancelled = false;
         while a.valid_words()? == 0 {
-            check(progress(12))?;
+            cancelled |= !progress(12);
             if a.now() >= deadline {
                 bail!("No data from the image sensor")
             }
@@ -190,7 +192,7 @@ impl<T: Transport> Device<T> {
         }
         let total = mode.width() as usize * mode.rows as usize * 6;
         a.read_stream(total, true, |done| {
-            progress(12 + (done as u64 * 87 / total as u64) as u32)
+            progress(12 + (done as u64 * 87 / total as u64) as u32) && !cancelled
         })
     }
 }
@@ -306,7 +308,32 @@ mod tests {
             assert!(r.is_err());
             assert_eq!(matches!(r, Err(Error::Stopped)), !short);
             assert!(d.asic.usb.home);
-            assert!(d.asic.usb.image_bytes > 0 && d.asic.usb.image_bytes < 864 * 605 * 6);
+            if short {
+                assert!(d.asic.usb.image_bytes > 0 && d.asic.usb.image_bytes < 864 * 605 * 6);
+            } else {
+                assert_eq!(d.asic.usb.image_bytes, 864 * 605 * 6);
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_at_any_point_in_a_pass_drains_only_that_pass() {
+        for (threshold, passes) in [(12, 1), (35, 1), (50, 1), (70, 2)] {
+            let mut d = scanner();
+            let mut fired = false;
+            let result = d.capture(Mode::new(600).unwrap(), true, |p| {
+                // A single cancellation must stick even if a later poll returns true.
+                if p >= threshold && !fired {
+                    fired = true;
+                    return false;
+                }
+                true
+            });
+            assert!(matches!(result, Err(Error::Stopped)));
+            assert_eq!(d.asic.usb.image_bytes, 864 * 605 * 6 * passes);
+            assert!(d.asic.usb.home);
+            assert_eq!(d.asic.read(REG_IR).unwrap() & REG_IR_LED, 0);
+            assert_eq!(d.asic.read(REG_03).unwrap(), 0);
         }
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "rawmakase-scanner"
-version = "0.4.0-alpha.3-dev"
+version = "0.4.0-alpha.3-dev.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 default-run = "rawmakase-scanner"
