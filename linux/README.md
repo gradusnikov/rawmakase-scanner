@@ -1,29 +1,29 @@
 # RAWmakase Scanner for Linux
 
-**0.4.0-alpha.3-dev.1 · OpticFilm 8300i only · USB 07b3:181f**
+**0.4.0-alpha.3 · OpticFilm 8300i only · USB 07b3:181f**
 
-The public download below is alpha.2. The development build adds faster calibration on a warm scanner. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
+Alpha.3 adds faster calibration on a warm scanner. It samples the lamp four times and checks all three color channels for drift. Cold starts still use one-second intervals.
 
 The app can reuse RGB gain, offset and dark measurements for up to three minutes at the same resolution and USB address. Each reuse requires a fresh lamp and optical black check. The app always measures a fresh white strip and calibrates infrared separately. A cold start, failed scan or cancellation discards the saved measurements. They stay in memory only. Launch with `RAWMAKASE_NO_CALIBRATION_CACHE=1 ./rawmakase-scanner` to measure the dark strip every time.
 
-The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.2 or newer. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
+The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.3 or newer for cancellation support. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
 
 The x86-64 build targets glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
 
 ## Cancelling a scan
 
-In the development build, use **Cancel scan** in the bottom bar or press **Esc**. Closing the window also cancels the scan and closes the app once the scanner returns home. Keep the holder still until the scan stops. The driver finishes reading the active pass, discards the frame and skips any remaining infrared pass. This can take most of a pass at high resolution. A parking error leaves the window open with recovery instructions.
+Use **Cancel scan** in the bottom bar or press **Esc**. Closing the window also cancels the scan and closes the app once the scanner returns home. Keep the holder still until the scan stops. The driver finishes reading the active pass, discards the frame and skips any remaining infrared pass. This can take most of a pass at high resolution. A parking error leaves the window open with recovery instructions.
 
-On the public alpha.2 build, allow a scan to finish before quitting. Interrupting a pass in that version can leave the carriage away from home. If the motor is idle and the app reports a parking failure, power-cycle the scanner before trying again.
+On the older alpha.2 build, allow a scan to finish before quitting. Interrupting a pass in that version can leave the carriage away from home. If the motor is idle and the app reports a parking failure, power-cycle the scanner before trying again.
 
 ## First run
 
-Download both files from the [Linux pre-release](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.2) and run these commands from the download folder.
+Download both files from the [Linux pre-release](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.4.0-alpha.3) and run these commands from the download folder.
 
 ```sh
-sha256sum -c RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz.sha256
-tar -xzf RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz
-cd RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2
+sha256sum -c RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz.sha256
+tar -xzf RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz
+cd RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3
 ```
 
 Run `./rawmakase-scanner --demo` for a synthetic frame. Leave library import off if you do not want demo images in your catalog.
@@ -72,13 +72,13 @@ On 2026-12-17 the app's USB probe succeeded as a regular user. A command-line te
 
 The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. RAWmakase 0.13.1 on the desktop imported the TIFF and used the infrared plane for dust removal. The older 0.4.5 CLI rejected the TIFF as an unknown RAW container. Other resolutions and DNG infrared remain unverified on this machine.
 
-On the development driver, cancellation at 20% during a 600 dpi RGB + IR job skipped infrared and parked in 4.2 seconds. Cancellation at 70% during a 3600 dpi infrared pass parked in 11.8 seconds. Separate status reads confirmed an idle motor and the home sensor after each test.
+On the alpha.3 driver, cancellation at 20% during a 600 dpi RGB + IR job skipped infrared and parked in 4.2 seconds. Cancellation at 70% during a 3600 dpi infrared pass parked in 11.8 seconds. Separate status reads confirmed an idle motor and the home sensor after each test.
 
 ## Warm scanner timing
 
 These are individual USB captures on one 8300i with the same film in the holder. Times include parking and exclude file encoding and RAWmakase import. These checks cover one negative and do not establish color accuracy across rolls.
 
-| Capture | alpha.2 | Development build |
+| Capture | alpha.2 | alpha.3 |
 | --- | ---: | ---: |
 | 600 dpi RGB preview with fresh calibration | 15.67 s | 12.66–12.70 s |
 | 600 dpi repeat preview | — | 10.81–10.85 s |

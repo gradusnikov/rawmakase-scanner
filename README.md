@@ -2,7 +2,7 @@
 
 Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose TIFF or DNG and save it locally or add it to your [RAWmakase](https://github.com/pch/rawmakase) library. The scanner preserves the original negative for editing in RAWmakase.
 
-**[Linux x86-64 · v0.4.0-alpha.2](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.2/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.2.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
+**[Linux x86-64 · v0.4.0-alpha.3](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.4.0-alpha.3/RAWmakase-Scanner-linux-x86_64-0.4.0-alpha.3.tar.gz)** · [Linux setup and hardware checks](linux/README.md)
 
 **[Windows x64 · v0.3.2](https://github.com/gradusnikov/rawmakase-scanner/releases/download/v0.3.2/RAWmakase-Scanner-win64.zip)** · [Windows pre-release notes](https://github.com/gradusnikov/rawmakase-scanner/releases/tag/v0.3.2) · [Build from source](#build)
 
@@ -99,7 +99,7 @@ The 8300i produced a 600 dpi monochrome TIFF and 3600 dpi RGB DNG and RGB + IR T
 
 Start `rawmakase-scanner.exe --demo` or select **Demo** for a synthetic frame. **Save demo frame** writes a numbered `Demo-` file and uses the same RAWmakase handoff. Clear **Demo** to reconnect to hardware.
 
-Earlier hardware tests with the Windows app completed a real 600 dpi preview. The capture code wrote both RGB and RGB + IR files at 3600 dpi. RAWmakase’s decoder recognized the infrared plane in metadata and loaded 18,662,400 samples. The Windows SDK test used a mock host. A separate test used RAWmakase’s real catalog import code with a temporary catalog and verified duplicate handling. Automatic negative conversion on import and DNG infrared dust removal have not been verified together in an installed editor. Hardware cancellation and higher resolutions are also unverified.
+Earlier hardware tests with the Windows app completed a real 600 dpi preview. The capture code wrote both RGB and RGB + IR files at 3600 dpi. RAWmakase’s decoder recognized the infrared plane in metadata and loaded 18,662,400 samples. The Windows SDK test used a mock host. A separate test used RAWmakase’s real catalog import code with a temporary catalog and verified duplicate handling. Automatic negative conversion on import and DNG infrared dust removal have not been verified together in an installed editor. Hardware cancellation on Windows and higher resolutions remain unverified.
 
 ## License
 
