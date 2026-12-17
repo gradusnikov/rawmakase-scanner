@@ -1,8 +1,8 @@
 # RAWmakase Scanner for Linux
 
-**0.4.0-alpha.1 · OpticFilm 8300i only · USB 07b3:181f**
+**0.4.0-alpha.2 · OpticFilm 8300i only · USB 07b3:181f**
 
-This experimental driver has passed offline tests. It has never operated a physical scanner here. Keep the Windows setup available until you have compared a preview, a full scan and an infrared pass. Avoid testing with irreplaceable film.
+The experimental driver has completed physical scans on Ubuntu 26.04 with one 8300i. Use alpha.2 or newer. On a warm scanner, alpha.1 could read a stale positioning signal and cut off the bottom of the frame. Check framing and dust alignment with a test frame before starting a roll.
 
 The local x86-64 build needs glibc 2.39 or newer, a Wayland or X11 desktop and OpenGL. The file chooser uses the desktop portal. The scanner talks directly to USB through Rust and nusb. Python, SilverFast, QuickScan and SANE are unnecessary.
 
@@ -42,6 +42,18 @@ Disconnect and reconnect the USB cable, then repeat the probe. In WSL or a VM th
 - For direct library import, install the included Linux `.rmext` in RAWmakase, enable **Plustek 8300i scans** under **Settings > Photo sources** for the current catalog and keep RAWmakase open. Select **Add to RAWmakase library** and verify the catalog name. Automatic conversion needs editor support for negative processing on source import. Both programs need access to the same user data directory and scan folder.
 - If the editor is unavailable the file stays in the destination folder. The Linux inbox has been tested with a simulated editor response. Import into a running Linux RAWmakase instance remains unverified.
 
+## Hardware checks
+
+On 2026-12-17 the app's USB probe succeeded as a regular user. A command-line test used the driver's preview path and the app's capture and file writers over USB 2.0 at 480 Mbit/s.
+
+| Test | Result |
+| --- | --- |
+| RGB preview at 600 dpi | 864 × 600 in 20 s |
+| Lossless RGB + IR TIFF at 3600 dpi | 5184 × 3600 in 60 s including compression. Both passes parked and RAWmakase's development decoder loaded 18,662,400 infrared samples. |
+| Monochrome DNG at 600 dpi | 864 × 600 in 16 s. RAWmakase 0.4.5 on Linux inspected and rendered it. |
+
+The test found a roughly two-row offset in one infrared dust feature at 3600 dpi. Check the removal result at high magnification. The RAWmakase 0.4.5 CLI rejected the TIFF as an unknown RAW container. The desktop uses a separate reader for TIFF. The Linux GUI, live catalog handoff, hardware cancellation, other resolutions and DNG infrared remain unverified on this machine.
+
 ## Build and tests
 
 From the repository root (the archive includes it under `source/`), use a current stable Rust toolchain, a C compiler and standard Linux development tools.
@@ -60,4 +72,4 @@ cargo rawmakase package --target linux-x86_64 --program target/release/scanner-s
 
 Offline tests simulate a two-pass scan, a jam, short transfers and cancellation. The 1200 and 7200 dpi setup tests compare selected registers to pyopticfilm fixtures. They cannot establish real motor timing, calibration or image quality.
 
-The Linux driver adapts [Candela](https://github.com/horlepiep/candela) and [pyopticfilm](https://github.com/jboneng/pyopticfilm). The driver is GPL-3.0-or-later. See `linux/opticfilm/NOTICE` and `linux/opticfilm/LICENSE` in the source tree. This is a private test build pending a licensing review before public distribution.
+The Linux driver adapts [Candela](https://github.com/horlepiep/candela) and [pyopticfilm](https://github.com/jboneng/pyopticfilm). The driver is GPL-3.0-or-later. See `linux/opticfilm/NOTICE` and `linux/opticfilm/LICENSE` in the source tree. The Linux binaries are private test builds pending review before public distribution.

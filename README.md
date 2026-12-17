@@ -10,7 +10,7 @@ Scan 35 mm film with the **Plustek OpticFilm 8300i**. Preview the frame, choose 
 
 ## Compatibility
 
-**[Linux alpha and setup instructions](linux/README.md)** · Native Rust USB support for the 8300i is experimental and awaits physical testing. The download and steps below cover Windows.
+**[Linux alpha and setup instructions](linux/README.md)** · The experimental Rust USB driver has completed a 600 dpi preview, a 600 dpi monochrome DNG and a 3600 dpi RGB + IR TIFF on a physical 8300i. The download and steps below cover Windows.
 
 - **Windows x64 · OpticFilm 8300i only.** Other Plustek 8xxx models are unsupported. The native backend checks a specific 8300i ScanAPI DLL and its capabilities. The WIA fallback filters for the 8300i.
 - Keep the Plustek driver and QuickScan Plus installed. Close QuickScan and SilverFast before scanning. The app is written in Rust and runs without Python or a separate Rust runtime.

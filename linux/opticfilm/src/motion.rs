@@ -70,20 +70,35 @@ impl<T: Transport> Device<T> {
         a.write(REG_02, REG_02_MTRPWR | REG_02_FASTFED)?;
         self.upload_slope(ramp)?;
         let a = &mut self.asic;
+        // On a warm 8300i the previous move's completion can survive START.
+        // Drain it and require a fresh transition after the motor starts.
+        if reference {
+            a.feed_probe()?;
+        }
         a.write(REG_START, START_GO)?;
         let deadline = a.now() + Duration::from_millis(timeout);
         let mut moving = false;
+        let mut left_home = false;
+        let mut probe_armed = false;
         let mut next_status = a.now();
         loop {
             if a.now() >= deadline {
                 bail!("8300i feed timed out. Power-cycle the scanner.")
             }
-            if moving && reference && a.feed_probe()? == FEED_PROBE_DONE {
-                break;
+            if moving && reference {
+                if a.feed_probe()? != FEED_PROBE_DONE {
+                    probe_armed = true;
+                } else if left_home {
+                    if !probe_armed {
+                        bail!("Stale position signal. Power-cycle the scanner.")
+                    }
+                    break;
+                }
             }
             if a.now() >= next_status {
                 let status = a.status_reliable()?;
-                if moving && status.feeding_finished() && !status.motor_enabled() {
+                left_home |= !status.at_home();
+                if moving && left_home && status.feeding_finished() && !status.motor_enabled() {
                     break;
                 }
                 moving |= status.motor_enabled();
@@ -101,6 +116,9 @@ impl<T: Transport> Device<T> {
         self.asic.write(REG_01, 0x22)?;
         self.asic.write(REG_02, 0x78)?;
         self.feed(mode, true)?;
+        if self.asic.status_reliable()?.at_home() {
+            bail!("Reference feed failed to leave home. Power-cycle the scanner.")
+        }
         self.feed(mode, false)?;
         if self.asic.status_reliable()?.at_home() {
             bail!("Carriage did not leave home")

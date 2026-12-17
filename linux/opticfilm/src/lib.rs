@@ -297,6 +297,14 @@ mod tests {
     }
 
     #[test]
+    fn stale_completion_at_home_does_not_cut_the_reference_feed_short() {
+        let mut d = scanner();
+        d.asic.usb.stale_probe = true;
+        d.position(Mode::new(3600).unwrap()).unwrap();
+        assert!(!d.asic.usb.premature_stop);
+    }
+
+    #[test]
     fn calibration_never_starts_away_from_home() {
         let mut d = scanner();
         d.asic.usb.home = false;

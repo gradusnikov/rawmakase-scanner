@@ -20,6 +20,8 @@ pub struct SimTransport {
     regs: HashMap<u16, u8>,
     pub home: bool,
     pub jammed: bool,
+    pub stale_probe: bool,
+    pub premature_stop: bool,
     pub short_read: bool,
     pub image_bytes: usize,
     image: bool,
@@ -37,6 +39,8 @@ impl Default for SimTransport {
             regs,
             home: true,
             jammed: false,
+            stale_probe: false,
+            premature_stop: false,
             short_read: false,
             image: false,
             image_bytes: 0,
@@ -56,7 +60,7 @@ impl SimTransport {
 
     fn status(&self) -> u8 {
         let mut s = 0x80 | 0x04; // PWRBIT, LAMPSTS; buffer never empty
-        if self.home {
+        if self.home || self.stale_completion() {
             s |= 0x08;
         }
         if self.motor_running() {
@@ -67,7 +71,17 @@ impl SimTransport {
         s
     }
 
+    fn stale_completion(&self) -> bool {
+        self.stale_probe
+            && self
+                .motor_until
+                .is_some_and(|end| self.now() < end - FEED_DURATION + Duration::from_millis(70))
+    }
+
     fn write_register(&mut self, addr: u16, value: u8) {
+        if addr == REG_02 && value == REG_02_FASTFED && self.stale_completion() {
+            self.premature_stop = true;
+        }
         self.regs.insert(addr, value);
         let motor = self.regs.get(&REG_02).copied().unwrap_or(0);
         if addr == REG_START && value == START_GO {
@@ -117,7 +131,9 @@ impl Transport for SimTransport {
             (0x04, 0x8e, _) => vec![self.read_register((index >> 8) | (value & 0x100)), 0x55],
             // Feed probe.
             (0x0c, 0x8e, 0x21) => {
-                vec![if self.motor_until.is_some() && !self.motor_running() {
+                vec![if self.stale_completion()
+                    || (self.motor_until.is_some() && !self.motor_running())
+                {
                     FEED_PROBE_DONE
                 } else {
                     0
